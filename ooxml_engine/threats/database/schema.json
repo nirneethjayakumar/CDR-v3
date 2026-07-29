@@ -1,0 +1,133 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://ooxml-engine.dev/schemas/threats/threat-database.schema.json",
+    "title": "ThreatDatabase",
+    "description": "Canonical JSON representation of a threat definition database file, such as relationship_types.json, content_types.json, package_parts.json, or policies.json. A database file is a versioned collection of ThreatDefinition objects, as consumed by threat_loader.py to construct immutable ThreatDefinition domain objects. This schema validates structural correctness only; it does not encode or enforce business/semantic rules such as valid category, severity, node type, or operator values, which are validated elsewhere in the system. The schema is intentionally generic and not tied to OOXML specifics, so it can support future document formats.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "threat_definitions",
+      "definitions"
+    ],
+    "properties": {
+      "schema_version": {
+        "$ref": "#/$defs/nonEmptyString",
+        "description": "The version identifier of this database file's schema, e.g. '1.0.0'. Allows threat_loader.py to detect and handle schema evolution over time."
+      },
+      "definitions": {
+        "type": "array",
+        "description": "The collection of ThreatDefinition objects contained in this database file. Must contain one or more definitions.",
+        "items": {
+          "$ref": "#/$defs/threatDefinition"
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "$defs": {
+      "nonEmptyString": {
+        "type": "string",
+        "minLength": 1
+      },
+      "identifierString": {
+        "description": "A conservative identifier string permitting letters, digits, underscores, hyphens, and periods. Intended only to reject obviously malformed identifiers, not to encode any domain semantics.",
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.-]+$"
+      },
+      "conditionValue": {
+        "description": "The scalar operand a ThreatCondition compares its field against. Restricted to primitive JSON types so definitions remain trivially serializable. 'integer' is intentionally omitted as a distinct type because it is already a subtype of 'number' under JSON Schema Draft 2020-12.",
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      },
+      "threatCondition": {
+        "title": "ThreatCondition",
+        "description": "An immutable, declarative predicate describing one criterion that must hold for a threat to be considered matched. Describes what is being checked (field), how it is compared (operator), and against what (value). Contains no evaluation logic; interpretation of the operator and resolution of the field belong entirely to the matcher.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "operator",
+          "value"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/$defs/identifierString",
+            "description": "The name of the graph node attribute this condition inspects, e.g. 'target_mode' or 'content_type'. Identified by name only; resolution against a node is the responsibility of the matcher."
+          },
+          "operator": {
+            "$ref": "#/$defs/identifierString",
+            "description": "A plain string naming the comparison to perform, e.g. 'equals', 'contains', 'matches_regex'. The set of valid operator values is not enumerated by this schema and is validated elsewhere in the system."
+          },
+          "value": {
+            "$ref": "#/$defs/conditionValue",
+            "description": "The scalar operand to compare the field against."
+          }
+        }
+      },
+      "threatDefinition": {
+        "title": "ThreatDefinition",
+        "description": "A single, declarative threat definition. Describes a threat completely -- identity, human-readable description, classification, applicability to graph node types, and the conditions that together describe when the threat is matched -- without performing any evaluation itself. Evaluation, graph traversal, and match production are entirely the responsibility of matcher implementations elsewhere in the system.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "description",
+          "category",
+          "severity",
+          "node_types",
+          "conditions",
+          "enabled"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/identifierString",
+            "description": "A stable, unique identifier for the threat definition, e.g. 'OOXML-EXT-LINK-001'. Stability across versions allows downstream systems (reports, suppressions, allow-lists) to reference a definition reliably."
+          },
+          "name": {
+            "$ref": "#/$defs/nonEmptyString",
+            "description": "A short, human-readable name for the threat."
+          },
+          "description": {
+            "$ref": "#/$defs/nonEmptyString",
+            "description": "A longer, human-readable explanation of what the threat is and why it is dangerous."
+          },
+          "category": {
+            "type": "string",
+            "description": "The classification category this definition belongs to. The set of valid category values is not enumerated by this schema and is validated elsewhere in the system."
+          },
+          "severity": {
+            "type": "string",
+            "description": "The severity associated with a match of this definition. The set of valid severity values is not enumerated by this schema and is validated elsewhere in the system."
+          },
+          "node_types": {
+            "type": "array",
+            "description": "The set of graph node type identifiers this definition is relevant to. Must contain one or more unique values. The set of valid node type values is not enumerated by this schema and is validated elsewhere in the system.",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "conditions": {
+            "type": "array",
+            "description": "The predicates that together describe when this threat is considered matched. Must contain one or more ThreatCondition objects. All conditions are combined with logical AND: a definition is matched only when every condition holds.",
+            "items": {
+              "$ref": "#/$defs/threatCondition"
+            },
+            "minItems": 1
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether this definition should be considered by matchers at all. Allows a definition to be authored and retained without being actively evaluated, without requiring removal from a definition set.",
+            "default": true
+          }
+        }
+      }
+    }
+  }

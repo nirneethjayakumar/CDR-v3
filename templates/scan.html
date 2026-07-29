@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Scan #{{ scan.id }} · {{ scan.original_filename }}{% endblock %}
+{% block breadcrumb_current %}Scan #{{ scan.id }}{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <h1>{{ scan.original_filename }}</h1>
+    <div class="subtitle">Forensic scan report &middot; Scan ID {{ scan.id }}</div>
+  </div>
+  <div class="page-actions">
+    {% if scan.original_filename.lower().endswith('.pdf') %}
+      <a class="btn btn-secondary" href="{{ url_for('split_view', scan_id=scan.id) }}">Open Split View</a>
+    {% else %}
+      <a class="btn btn-secondary" href="{{ url_for('download', scan_id=scan.id) }}">Download Sanitized File</a>
+    {% endif %}
+    <a class="btn btn-ghost" href="{{ url_for('dashboard') }}">&larr; Back to Dashboard</a>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom: var(--sp-6);">
+  <div class="card-header">
+    <div>
+      <h2>Document Summary</h2>
+      <div class="subtitle">Metadata and integrity hash</div>
+    </div>
+    <div>
+      {% if scan.risk_level == 'HIGH' %}
+        <span class="badge badge-critical">High Risk</span>
+      {% elif scan.risk_level == 'MEDIUM' %}
+        <span class="badge badge-medium">Medium Risk</span>
+      {% elif scan.risk_level == 'LOW' %}
+        <span class="badge badge-low">Low Risk</span>
+      {% else %}
+        <span class="badge badge-neutral">{{ scan.risk_level }}</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="card-body">
+    <div class="kv-grid">
+      <div class="kv-item">
+        <div class="kv-label">Scan ID</div>
+        <div class="kv-value cell-mono">{{ scan.id }}</div>
+      </div>
+      <div class="kv-item">
+        <div class="kv-label">Risk Score</div>
+        <div class="kv-value cell-mono">{{ scan.total_score }}</div>
+      </div>
+      <div class="kv-item">
+        <div class="kv-label">SHA-256</div>
+        <div class="kv-value cell-mono">{{ scan.sha256 }}</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2>Detected Threat Timeline</h2>
+      <div class="subtitle">{{ detections|length }} item(s) identified during analysis</div>
+    </div>
+  </div>
+  <div class="card-body no-pad">
+    <div class="data-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>Location</th>
+            <th>Reason</th>
+            <th>Score</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for d in detections %}
+          <tr>
+            <td class="cell-file">{{ d.item }}</td>
+            <td class="cell-mono">{{ d.location }}</td>
+            <td>{{ d.reason }}</td>
+            <td class="cell-mono">{{ d.score }}</td>
+            <td>
+              {% if d.action == 'REMOVED' %}
+                <span class="badge badge-low">Removed</span>
+              {% elif d.action == 'FOUND' %}
+                <span class="badge badge-high">Found</span>
+              {% else %}
+                <span class="badge badge-neutral">{{ d.action }}</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if not detections %}
+      <div class="table-empty">No detections recorded for this scan.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% endblock %}

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}IOC Intelligence · CDR Platform{% endblock %}
+{% block breadcrumb_current %}IOC Intelligence{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <h1>IOC Intelligence</h1>
+    <div class="subtitle">Indicators of compromise extracted from sanitized documents.</div>
+  </div>
+</div>
+
+<div class="stat-grid" style="margin-bottom: var(--sp-6);">
+  <div class="stat-tile">
+    <div class="stat-label">Unique Domains</div>
+    <div class="stat-value">{{ domains|length }}</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">Unique IP Addresses</div>
+    <div class="stat-value">{{ ips|length }}</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">Total Indicator Hits</div>
+    <div class="stat-value accent">{{ (domains.values()|sum) + (ips.values()|sum) }}</div>
+  </div>
+</div>
+
+<div class="upload-grid" style="grid-template-columns: 1fr 1fr;">
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2>Domains</h2>
+        <div class="subtitle">Sorted by frequency</div>
+      </div>
+    </div>
+    <div class="table-toolbar">
+      <div class="search-input-wrap">
+        <span class="icon" aria-hidden="true">&#8981;</span>
+        <input type="text" class="input js-ioc-search" data-target="domain-table" placeholder="Search domains&hellip;">
+      </div>
+    </div>
+    <div class="card-body no-pad">
+      <div class="data-table-wrap">
+        <table class="data-table" id="domain-table">
+          <thead><tr><th>Domain</th><th style="text-align:right;">Hits</th></tr></thead>
+          <tbody>
+          {% for d, c in domains.most_common() %}
+            <tr>
+              <td class="cell-mono">{{ d }}</td>
+              <td style="text-align:right;"><span class="badge badge-info">{{ c }}</span></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% if not domains %}
+        <div class="table-empty">No domain indicators recorded yet.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2>IP Addresses</h2>
+        <div class="subtitle">Sorted by frequency</div>
+      </div>
+    </div>
+    <div class="table-toolbar">
+      <div class="search-input-wrap">
+        <span class="icon" aria-hidden="true">&#8981;</span>
+        <input type="text" class="input js-ioc-search" data-target="ip-table" placeholder="Search IPs&hellip;">
+      </div>
+    </div>
+    <div class="card-body no-pad">
+      <div class="data-table-wrap">
+        <table class="data-table" id="ip-table">
+          <thead><tr><th>IP Address</th><th style="text-align:right;">Hits</th></tr></thead>
+          <tbody>
+          {% for ip, c in ips.most_common() %}
+            <tr>
+              <td class="cell-mono">{{ ip }}</td>
+              <td style="text-align:right;"><span class="badge badge-info">{{ c }}</span></td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% if not ips %}
+        <div class="table-empty">No IP indicators recorded yet.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/table.js') }}"></script>
+{% endblock %}

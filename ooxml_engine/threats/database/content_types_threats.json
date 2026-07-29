@@ -1,0 +1,95 @@
+{
+    "schema_version": "1.0.0",
+    "definitions": [
+      {
+        "id": "CT-VBA-PROJECT-001",
+        "name": "VBA Macro Project",
+        "description": "Detects a Visual Basic for Applications (VBA) project embedded within an OOXML package. VBA projects contain executable macro code capable of arbitrary document automation and code execution.",
+        "category": "macro",
+        "severity": "critical",
+        "node_types": [
+          "content_type"
+        ],
+        "conditions": [
+          {
+            "field": "content_type",
+            "operator": "equals",
+            "value": "application/vnd.ms-office.vbaProject"
+          }
+        ],
+        "enabled": true
+      },
+      {
+        "id": "CT-ACTIVEX-BINARY-001",
+        "name": "ActiveX Binary Control",
+        "description": "Detects an embedded ActiveX binary control. ActiveX controls can execute native code and are considered active content.",
+        "category": "activex",
+        "severity": "critical",
+        "node_types": [
+          "content_type"
+        ],
+        "conditions": [
+          {
+            "field": "content_type",
+            "operator": "equals",
+            "value": "application/vnd.ms-office.activeX"
+          }
+        ],
+        "enabled": true
+      },
+      {
+        "id": "CT-ACTIVEX-XML-001",
+        "name": "ActiveX XML Definition",
+        "description": "Detects the XML definition associated with an ActiveX control. The presence of this part indicates ActiveX functionality within the OOXML package.",
+        "category": "activex",
+        "severity": "high",
+        "node_types": [
+          "content_type"
+        ],
+        "conditions": [
+          {
+            "field": "content_type",
+            "operator": "equals",
+            "value": "application/vnd.ms-office.activeX+xml"
+          }
+        ],
+        "enabled": true
+      },
+      {
+        "id": "CT-ACTIVEX-PROPERTIES-001",
+        "name": "ActiveX Property Store",
+        "description": "Detects the property storage associated with an ActiveX control. Although not executable by itself, it forms part of an ActiveX component and therefore represents active content.",
+        "category": "activex",
+        "severity": "high",
+        "node_types": [
+          "content_type"
+        ],
+        "conditions": [
+          {
+            "field": "content_type",
+            "operator": "equals",
+            "value": "application/vnd.ms-office.activeX+xml-properties"
+          }
+        ],
+        "enabled": true
+      },
+      {
+        "id": "CT-DIGITAL-SIGNATURE-ORIGIN-001",
+        "name": "Digital Signature Origin",
+        "description": "Detects the Digital Signature Origin part of an OOXML package. While not inherently malicious, its presence indicates that digital signatures are present and may require preservation or verification during reconstruction.",
+        "category": "security_metadata",
+        "severity": "low",
+        "node_types": [
+          "content_type"
+        ],
+        "conditions": [
+          {
+            "field": "content_type",
+            "operator": "equals",
+            "value": "application/vnd.openxmlformats-package.digital-signature-origin"
+          }
+        ],
+        "enabled": true
+      }
+    ]
+  }

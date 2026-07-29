@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}CDR Forensic Platform{% endblock %}</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/layout.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/components.css') }}">
+{% block extra_css %}{% endblock %}
+</head>
+<body>
+<div class="app-shell">
+
+  <nav class="rail" aria-label="Primary">
+    <div class="rail-brand">
+      <div class="rail-brand-mark" aria-hidden="true">CD</div>
+      <div class="rail-brand-text">
+        <strong>CDR Platform</strong>
+        <span>Forensic Engine</span>
+      </div>
+    </div>
+
+    <div class="rail-nav">
+      <div class="rail-section-label">Operations</div>
+      <a class="rail-link {% if active_nav == 'dashboard' %}is-active{% endif %}" href="{{ url_for('dashboard') }}">
+        <span class="icon" aria-hidden="true">&#9635;</span> Security Dashboard
+      </a>
+      <a class="rail-link {% if active_nav == 'ioc' %}is-active{% endif %}" href="{{ url_for('ioc_dashboard') }}">
+        <span class="icon" aria-hidden="true">&#8982;</span> IOC Intelligence
+      </a>
+
+      <div class="rail-section-label">Reporting</div>
+      <a class="rail-link {% if active_nav == 'evaluation' %}is-active{% endif %}" href="{{ url_for('evaluation') }}">
+        <span class="icon" aria-hidden="true">&#9776;</span> Evaluation Report
+      </a>
+      <a class="rail-link {% if active_nav == 'cross-evaluation' %}is-active{% endif %}" href="{{ url_for('cross_evaluation') }}">
+        <span class="icon" aria-hidden="true">&#8644;</span> Cross-Evaluation
+      </a>
+      <a class="rail-link {% if active_nav == 'decline' %}is-active{% endif %}" href="{{ url_for('decline') }}">
+        <span class="icon" aria-hidden="true">&#8600;</span> Decline Analytics
+      </a>
+
+      <div class="rail-section-label">Data</div>
+      <a class="rail-link" href="{{ url_for('export_csv') }}">
+        <span class="icon" aria-hidden="true">&#8681;</span> Export CSV
+      </a>
+    </div>
+
+    <div class="rail-footer">
+      <div class="engine-status">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span>Engine online</span>
+      </div>
+      <div>DFIR Engine &middot; SOC Ready</div>
+    </div>
+  </nav>
+
+  <div class="main-col">
+    <header class="topbar">
+      <div class="breadcrumbs" aria-label="Breadcrumb">
+        <a href="{{ url_for('dashboard') }}">Platform</a>
+        <span aria-hidden="true">/</span>
+        <span class="current">{% block breadcrumb_current %}Dashboard{% endblock %}</span>
+      </div>
+      <div class="topbar-meta">
+        {% block topbar_meta %}{% endblock %}
+      </div>
+    </header>
+
+    <main class="content">
+      {% block content %}{% endblock %}
+    </main>
+  </div>
+
+</div>
+
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+{% block extra_js %}{% endblock %}
+</body>
+</html>

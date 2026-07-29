@@ -1,0 +1,89 @@
+/*
+  tokens.css
+  Design tokens for the CDR Forensic Platform.
+
+  Direction: enterprise SOC console (Falcon / Defender / Cortex XDR
+  family) — light working surface, dark navigation rail, restrained
+  indigo accent, and a monospace face reserved specifically for
+  forensic identifiers (hashes, scan IDs, file paths) so precision data
+  reads distinctly from UI chrome.
+*/
+
+:root {
+  /* ---- Brand / accent ---- */
+  --accent-900: #1e2a78;
+  --accent-700: #2d3fa3;
+  --accent-600: #3b4fc2;
+  --accent-500: #4d5fe0;
+  --accent-100: #e8eafb;
+
+  /* ---- Neutrals (working surface) ---- */
+  --surface-0: #ffffff;
+  --surface-50: #f7f8fa;
+  --surface-100: #eef0f4;
+  --surface-200: #e1e4ea;
+  --surface-300: #c9cedb;
+
+  --ink-900: #10151f;
+  --ink-700: #333c4d;
+  --ink-500: #626c7e;
+  --ink-400: #8891a1;
+
+  /* ---- Navigation rail (dark) ---- */
+  --rail-bg: #0c1120;
+  --rail-bg-raised: #131a2e;
+  --rail-border: #212a42;
+  --rail-text: #c4cadd;
+  --rail-text-dim: #7b849c;
+  --rail-active-bg: #1a2340;
+
+  /* ---- Status / risk semantics ---- */
+  --status-critical: #c11f2a;
+  --status-critical-bg: #fbe9ea;
+  --status-high: #c2540a;
+  --status-high-bg: #fbeee1;
+  --status-medium: #a3760a;
+  --status-medium-bg: #faf1de;
+  --status-low: #157a45;
+  --status-low-bg: #e5f4ec;
+  --status-info: #3d5a80;
+  --status-info-bg: #e7edf5;
+
+  /* ---- Typography ---- */
+  --font-ui: "Inter", -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+
+  --fs-xs: 0.6875rem;   /* 11px — micro labels, table meta */
+  --fs-sm: 0.8125rem;   /* 13px — body small, table cells */
+  --fs-base: 0.9375rem; /* 15px — default body */
+  --fs-md: 1.0625rem;   /* 17px — card values */
+  --fs-lg: 1.375rem;    /* 22px — section headings */
+  --fs-xl: 1.75rem;     /* 28px — page titles / stat numbers */
+  --fs-xxl: 2.25rem;    /* 36px — hero stat numbers */
+
+  --lh-tight: 1.2;
+  --lh-normal: 1.55;
+
+  /* ---- Spacing scale (4px base) ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+
+  /* ---- Radius / shadow ---- */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --shadow-sm: 0 1px 2px rgba(16, 21, 31, 0.06);
+  --shadow-md: 0 4px 16px rgba(16, 21, 31, 0.08);
+
+  /* ---- Layout ---- */
+  --rail-width: 232px;
+  --topbar-height: 56px;
+}

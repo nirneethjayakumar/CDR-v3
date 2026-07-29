@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Split View · Scan #{{ scan.id }}</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/tokens.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
+<style>
+  body { background: var(--rail-bg); }
+  .split-header {
+    padding: var(--sp-3) var(--sp-5);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: var(--rail-bg);
+    color: #fff;
+    border-bottom: 1px solid var(--rail-border);
+  }
+  .split-header a { color: var(--rail-text); font-size: var(--fs-sm); }
+  .split-header a:hover { color: #fff; }
+  .split-title { font-weight: 600; font-size: var(--fs-sm); }
+  .split-container { display: flex; height: calc(100vh - 49px); }
+  .split-panel { flex: 1; border-right: 1px solid var(--rail-border); display: flex; flex-direction: column; }
+  .split-panel:last-child { border-right: none; }
+  .split-label {
+    background: var(--rail-bg-raised);
+    color: var(--rail-text);
+    padding: var(--sp-2) var(--sp-4);
+    font-size: var(--fs-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .split-panel iframe { flex: 1; border: none; background: #fff; }
+</style>
+</head>
+<body>
+  <div class="split-header">
+    <div class="split-title">Forensic Split View &middot; Scan #{{ scan.id }} &middot; {{ scan.original_filename }}</div>
+    <a href="{{ url_for('scan_detail', scan_id=scan.id) }}">&larr; Back to Scan Report</a>
+  </div>
+  <div class="split-container">
+    <div class="split-panel">
+      <div class="split-label">Original</div>
+      <iframe src="{{ url_for('view_original', scan_id=scan.id) }}" title="Original document"></iframe>
+    </div>
+    <div class="split-panel">
+      <div class="split-label">Sanitized</div>
+      <iframe src="{{ url_for('view_sanitized', scan_id=scan.id) }}" title="Sanitized document"></iframe>
+    </div>
+  </div>
+</body>
+</html>

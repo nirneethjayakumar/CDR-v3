@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Decline Analytics · CDR Platform{% endblock %}
+{% block breadcrumb_current %}Decline Analytics{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <h1>Decline Analytics</h1>
+    <div class="subtitle">Attack surface reduction and threat neutralization trends across all sequentially processed scans.</div>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom: var(--sp-6);">
+  <div class="card-header">
+    <div>
+      <h2>Attack Surface Reduction Over Time</h2>
+      <div class="subtitle">Total threat objects vs. residual non-executable indicators</div>
+    </div>
+    <a class="btn btn-sm btn-secondary" href="{{ url_for('graphs', filename='attack_surface_decline.png') }}" download>
+      &#8681; Download Figure 1
+    </a>
+  </div>
+  <div class="card-body">
+    <img src="{{ url_for('graphs', filename='attack_surface_decline.png') }}"
+         alt="Line chart showing total threat objects declining toward residual non-executable indicators across scans"
+         style="width:100%; max-width:900px; display:block; margin:0 auto; border:1px solid var(--surface-200); border-radius: var(--radius-md);">
+    <hr class="divider">
+    <div class="section-title">Methodology</div>
+    <p style="font-size: var(--fs-sm); color: var(--ink-700); max-width: 760px;">
+      This figure demonstrates how the overall attack surface of documents decreases after
+      applying Content Disarm &amp; Reconstruction (CDR). Each point on the x-axis represents
+      one sequentially processed file; the red series shows total threat objects present
+      before sanitization, and the green series shows the residual, non-executable indicators
+      that remain afterward for forensic visibility.
+    </p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2>Threat Detection vs. Neutralization Trend</h2>
+      <div class="subtitle">Detected threats compared with successfully neutralized threats</div>
+    </div>
+    <a class="btn btn-sm btn-secondary" href="{{ url_for('graphs', filename='threat_neutralization.png') }}" download>
+      &#8681; Download Figure 2
+    </a>
+  </div>
+  <div class="card-body">
+    <img src="{{ url_for('graphs', filename='threat_neutralization.png') }}"
+         alt="Line chart comparing detected threats against neutralized threats across scans"
+         style="width:100%; max-width:900px; display:block; margin:0 auto; border:1px solid var(--surface-200); border-radius: var(--radius-md);">
+    <hr class="divider">
+    <div class="section-title">Interpretation</div>
+    <p style="font-size: var(--fs-sm); color: var(--ink-700); max-width: 760px;">
+      This figure compares detected threats with successfully neutralized threats, highlighting
+      the effectiveness of the proposed CDR engine. A neutralization series tracking closely
+      with the detection series indicates the engine is consistently removing what it identifies,
+      rather than merely flagging it.
+    </p>
+  </div>
+</div>
+
+{% endblock %}

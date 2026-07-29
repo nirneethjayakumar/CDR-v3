@@ -1,0 +1,29 @@
+# Core web framework
+Flask==3.1.3
+Werkzeug==3.1.8
+gunicorn==22.0.0
+# Jinja2, click, itsdangerous, blinker, MarkupSafe are Flask's own
+# transitive dependencies — pip installs them automatically with
+# Flask, no need to pin them separately here.
+
+# Server-side chart generation (decline analytics)
+matplotlib==3.11.0
+
+# Document parsing — confirmed necessary: db.py and scan_coordinator.py
+# only import stdlib (sqlite3, pathlib, os, logging, dataclasses,
+# typing); the only remaining external surface is `sanitizer.py`
+# (sanitize_pdf / sanitize_ppt_ooxml / detect_file_type / etc.), which
+# was not shared, but pikepdf + lxml both appeared in the real
+# environment dump, consistent with a PDF + OOXML sanitizer.
+lxml==6.1.1
+pikepdf==10.9.1
+
+# ---------------------------------------------------------------
+# Everything else that appeared in the earlier pip-freeze dump
+# (cryptography, requests, PyYAML, python-dateutil, PyJWT, pillow,
+# python-magic, etc.) has no supporting evidence in db.py or
+# scan_coordinator.py and has been dropped. If sanitizer.py turns out
+# to use any of these (e.g. Pillow for embedded image handling, or a
+# manual vs. python-magic-based detect_file_type), add them back here
+# individually once confirmed — not as a full freeze dump.
+# ---------------------------------------------------------------

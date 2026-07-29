@@ -1,0 +1,100 @@
+{
+    "schema_version": "1.0.0",
+    "definitions": [
+      {
+        "id": "REL-ACTIVEX-CONTROL-001",
+        "name": "ActiveX Control Relationship",
+        "description": "Detects a relationship pointing to an ActiveX control part. ActiveX controls can execute arbitrary native code when the document is opened, making them one of the most severe classes of active content in OOXML packages.",
+        "category": "activex",
+        "severity": "critical",
+        "node_types": [
+          "relationship"
+        ],
+        "conditions": [
+          {
+            "field": "relationship_type",
+            "operator": "equals",
+            "value": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/control"
+          }
+        ],
+        "enabled": true
+      },
+      {
+        "id": "REL-OLE-OBJECT-001",
+        "name": "Embedded OLE Object Relationship",
+        "description": "Detects a relationship pointing to an embedded OLE object. OLE objects can encapsulate executable payloads or trigger automatic activation of external applications, presenting a significant code-execution risk.",
+        "category": "embedded_object",
+        "severity": "critical",
+        "node_types": [
+          "relationship"
+        ],
+        "conditions": [
+          {
+            "field": "relationship_type",
+            "operator": "equals",
+            "value": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject"
+          }
+        ],
+        "enabled": true
+      },
+      {
+        "id": "REL-EMBEDDED-PACKAGE-001",
+        "name": "Embedded Package Relationship",
+        "description": "Detects a relationship pointing to an embedded OOXML package nested within the parent package. Embedded packages can themselves carry executable content or further nested threats, and are commonly used to smuggle malicious payloads past shallow inspection.",
+        "category": "embedded_package",
+        "severity": "high",
+        "node_types": [
+          "relationship"
+        ],
+        "conditions": [
+          {
+            "field": "relationship_type",
+            "operator": "equals",
+            "value": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package"
+          }
+        ],
+        "enabled": true
+      },
+      {
+        "id": "REL-EXTERNAL-GENERIC-001",
+        "name": "External Relationship",
+        "description": "Detects any relationship whose target mode is External, indicating the relationship resolves to a location outside the package. Externally targeted relationships enable data exfiltration, remote content retrieval, and tracking, and warrant scrutiny regardless of the specific relationship type.",
+        "category": "external_reference",
+        "severity": "medium",
+        "node_types": [
+          "relationship"
+        ],
+        "conditions": [
+          {
+            "field": "target_mode",
+            "operator": "equals",
+            "value": "External"
+          }
+        ],
+        "enabled": true
+      },
+      {
+        "id": "REL-EXTERNAL-HYPERLINK-001",
+        "name": "External Hyperlink Relationship",
+        "description": "Detects a relationship whose type identifies it as a hyperlink with an External target mode. External hyperlinks are lower-risk than active or embedded content but can still be used for phishing, tracking, or disguised malicious redirects.",
+        "category": "external_reference",
+        "severity": "low",
+        "node_types": [
+          "relationship"
+        ],
+        "conditions": [
+          {
+            "field": "relationship_type",
+            "operator": "equals",
+            "value": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+          },
+          {
+            "field": "target_mode",
+            "operator": "equals",
+            "value": "External"
+          }
+        ],
+        "enabled": true
+      }
+    ]
+  }

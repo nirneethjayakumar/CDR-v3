@@ -1,0 +1,211 @@
+{% extends "base.html" %}
+{% block title %}Security Dashboard · CDR Platform{% endblock %}
+{% block breadcrumb_current %}Security Dashboard{% endblock %}
+{% block topbar_meta %}
+  <span>{{ rows|length }} scans indexed</span>
+  <span class="divider"></span>
+  <span>Engine v1</span>
+{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <h1>Security Dashboard</h1>
+    <div class="subtitle">Operational overview of sanitization activity across all processed documents.</div>
+  </div>
+</div>
+
+<!-- ============ Stat overview ============ -->
+<div class="stat-grid" style="margin-bottom: var(--sp-6);">
+  <div class="stat-tile">
+    <div class="stat-label">Total Scans</div>
+    <div class="stat-value">{{ rows|length }}</div>
+    <div class="stat-foot">All time, all formats</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">Distinct Threat Types</div>
+    <div class="stat-value accent">{{ threat_data|length }}</div>
+    <div class="stat-foot">Unique categories observed</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">High Risk</div>
+    <div class="stat-value" style="color: var(--status-high);">{{ risk_data.get('HIGH', 0) }}</div>
+    <div class="stat-foot">Flagged for review</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">Medium Risk</div>
+    <div class="stat-value" style="color: var(--status-medium);">{{ risk_data.get('MEDIUM', 0) }}</div>
+    <div class="stat-foot">Sanitized with caution</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">Low Risk</div>
+    <div class="stat-value" style="color: var(--status-low);">{{ risk_data.get('LOW', 0) }}</div>
+    <div class="stat-foot">Cleared for delivery</div>
+  </div>
+</div>
+
+<div class="upload-grid" style="margin-bottom: var(--sp-6);">
+
+  <!-- ============ Upload: PDF ============ -->
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>PDF Documents</h3>
+        <div class="subtitle">Single or multiple files</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <form action="{{ url_for('upload_files') }}" method="POST" enctype="multipart/form-data" class="js-upload-form">
+        <label class="dropzone js-dropzone" tabindex="0">
+          <div class="dz-icon" aria-hidden="true">&#8679;</div>
+          <div class="dz-title">Drop PDF files or browse</div>
+          <div class="dz-formats">Accepts .pdf &middot; multiple files supported</div>
+          <input type="file" name="files" accept=".pdf" multiple required class="js-file-input">
+          <div class="file-pill-list js-file-list" aria-live="polite"></div>
+        </label>
+        <div class="progress-bar js-progress"><div class="fill"></div></div>
+        <button class="btn btn-primary" type="submit" style="width:100%; justify-content:center; margin-top: var(--sp-3);">
+          Upload &amp; Scan PDFs
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============ Upload: Folder ============ -->
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>Folder Upload</h3>
+        <div class="subtitle">Batch process an entire directory</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <form action="{{ url_for('upload_folder') }}" method="POST" enctype="multipart/form-data" class="js-upload-form">
+        <label class="dropzone js-dropzone" tabindex="0">
+          <div class="dz-icon" aria-hidden="true">&#128193;</div>
+          <div class="dz-title">Drop a folder or browse</div>
+          <div class="dz-formats">Recursively scans supported files</div>
+          <input type="file" name="files" webkitdirectory multiple required class="js-file-input">
+          <div class="file-pill-list js-file-list" aria-live="polite"></div>
+        </label>
+        <div class="progress-bar js-progress"><div class="fill"></div></div>
+        <button class="btn btn-primary" type="submit" style="width:100%; justify-content:center; margin-top: var(--sp-3);">
+          Upload &amp; Scan Folder
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============ Upload: OOXML ============ -->
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>Office / OOXML</h3>
+        <div class="subtitle">PPTX, DOCX, XLSX</div>
+      </div>
+    </div>
+    <div class="card-body">
+      <form action="{{ url_for('upload_ppt') }}" method="POST" enctype="multipart/form-data" class="js-upload-form">
+        <label class="dropzone js-dropzone" tabindex="0">
+          <div class="dz-icon" aria-hidden="true">&#128196;</div>
+          <div class="dz-title">Drop Office files or browse</div>
+          <div class="dz-formats">Accepts .ppt, .pptx, .docx, .xlsx</div>
+          <input type="file" name="files" accept=".ppt,.pptx,.docx,.xlsx" multiple required class="js-file-input">
+          <div class="file-pill-list js-file-list" aria-live="polite"></div>
+        </label>
+        <div class="progress-bar js-progress"><div class="fill"></div></div>
+        <button class="btn btn-primary" type="submit" style="width:100%; justify-content:center; margin-top: var(--sp-3);">
+          Upload &amp; Scan Documents
+        </button>
+      </form>
+    </div>
+  </div>
+
+</div>
+
+<!-- ============ Scan history ============ -->
+<div class="card">
+  <div class="card-header">
+    <div>
+      <h2>Scan History</h2>
+      <div class="subtitle">Forensic record of every processed document</div>
+    </div>
+  </div>
+
+  <div class="table-toolbar">
+    <div class="search-input-wrap">
+      <span class="icon" aria-hidden="true">&#8981;</span>
+      <input type="text" class="input js-table-search" placeholder="Search by filename, threat, or action&hellip;" aria-label="Search scan history">
+    </div>
+    <select class="select js-risk-filter" aria-label="Filter by risk level">
+      <option value="">All risk levels</option>
+      <option value="HIGH">High</option>
+      <option value="MEDIUM">Medium</option>
+      <option value="LOW">Low</option>
+    </select>
+  </div>
+
+  <div class="card-body no-pad">
+    <div class="data-table-wrap">
+      <table class="data-table js-sortable-table" id="scan-table">
+        <thead>
+          <tr>
+            <th class="sortable" data-sort="text">ID <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text">File <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text">Threat <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text">Action <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text" data-col="risk">Risk <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text">Scanned</th>
+            <th>Artifact</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for r in rows %}
+          <tr data-risk="{{ r.risk_level }}">
+            <td class="cell-mono">{{ r.sno }}</td>
+            <td class="cell-file"><a href="{{ url_for('scan_detail', scan_id=r.sno) }}">{{ r.original_filename }}</a></td>
+            <td>
+              {% if r.threat_found %}
+                <span class="badge badge-neutral">{{ r.threat_found }}</span>
+              {% else %}
+                <span class="cell-mono">&mdash;</span>
+              {% endif %}
+            </td>
+            <td>{{ r.action or "—" }}</td>
+            <td>
+              {% if r.risk_level == 'HIGH' %}
+                <span class="badge badge-critical">High</span>
+              {% elif r.risk_level == 'MEDIUM' %}
+                <span class="badge badge-medium">Medium</span>
+              {% elif r.risk_level == 'LOW' %}
+                <span class="badge badge-low">Low</span>
+              {% else %}
+                <span class="badge badge-neutral">{{ r.risk_level }}</span>
+              {% endif %}
+            </td>
+            <td class="cell-mono">{{ r.scanned_at }}</td>
+            <td>
+              {% if r.original_filename.lower().endswith('.pdf') %}
+                <a class="btn btn-sm btn-secondary" href="{{ url_for('split_view', scan_id=r.sno) }}">Split View</a>
+              {% else %}
+                <a class="btn btn-sm btn-secondary" href="{{ url_for('download', scan_id=r.sno) }}">Download</a>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if not rows %}
+      <div class="table-empty">No scans yet. Upload a document above to get started.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/upload.js') }}"></script>
+<script src="{{ url_for('static', filename='js/table.js') }}"></script>
+{% endblock %}

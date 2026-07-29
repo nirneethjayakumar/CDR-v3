@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}Evaluation Report · CDR Platform{% endblock %}
+{% block breadcrumb_current %}Evaluation Report{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <h1>CDR Evaluation Report</h1>
+    <div class="subtitle">
+      Effectiveness of Content Disarm &amp; Reconstruction across all processed documents:
+      how many potentially dangerous objects existed prior to sanitization, how many were
+      neutralized, and how many non-executable indicators remain for forensic visibility.
+    </div>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-secondary" href="{{ url_for('download_evaluation') }}">&#8681; Download CSV</a>
+    <button class="btn btn-secondary js-print" type="button">&#8681; Download PDF</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body no-pad">
+    <div class="data-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>File</th>
+            <th>Type</th>
+            <th>Total Threat Objects<br><span class="cell-mono" style="text-transform:none; font-weight:400;">(before CDR)</span></th>
+            <th>Forensic Indicators<br><span class="cell-mono" style="text-transform:none; font-weight:400;">(non-executable)</span></th>
+            <th>Threats Removed<br><span class="cell-mono" style="text-transform:none; font-weight:400;">(neutralized)</span></th>
+            <th>Sanitization Success</th>
+            <th>IOC Count</th>
+            <th>Final Risk</th>
+            <th>Delivery Decision</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for r in report %}
+          <tr>
+            <td class="cell-mono">{{ r.id }}</td>
+            <td class="cell-file">{{ r.file }}</td>
+            <td><span class="badge badge-neutral">{{ r.format }}</span></td>
+            <td class="cell-mono">{{ r.before }}</td>
+            <td class="cell-mono">{{ r.after }}</td>
+            <td class="cell-mono">{{ r.cdr }}</td>
+            <td class="cell-mono">{{ r.effectiveness }}%</td>
+            <td class="cell-mono">{{ r.ioc }}</td>
+            <td>{{ r.risk }}</td>
+            <td>
+              {% if r.verdict == 'TRUSTED' %}
+                <span class="badge badge-low">Trusted</span>
+              {% elif r.verdict == 'CAUTION' %}
+                <span class="badge badge-medium">Caution</span>
+              {% else %}
+                <span class="badge badge-critical">Blocked</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% if not report %}
+      <div class="table-empty">No scans available to evaluate yet.</div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  document.querySelector(".js-print").addEventListener("click", () => window.print());
+</script>
+{% endblock %}

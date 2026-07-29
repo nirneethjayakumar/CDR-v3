@@ -1,0 +1,184 @@
+"""
+Framework abstractions for declarative threat detection.
+
+This module defines the immutable contracts used by the analysis pipeline:
+ThreatMatch evidence, the ThreatMatcher interface, and DeclarativeThreatMatcher
+for evaluating canonical ThreatDefinition conditions against PackageGraph nodes.
+"""
+from __future__ import annotations
+
+import re
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from typing import Any, FrozenSet, Optional
+
+from ooxml_engine.entities import PackageGraph
+
+from .enums import ConditionOperator, GraphNodeType
+from .threat_definition import ThreatCondition, ThreatDefinition
+
+__all__ = [
+    "ThreatMatch",
+    "ThreatMatcher",
+    "DeclarativeThreatMatcher",
+]
+
+
+@dataclass(frozen=True)
+class ThreatMatch:
+    """Immutable evidence that a threat definition matched a graph node."""
+
+    definition: ThreatDefinition
+    node_id: str
+    explanation: str
+
+
+
+class ThreatMatcher(ABC):
+    """
+    Abstract interface implemented by all threat matchers.
+
+    A matcher evaluates exactly one graph node and either returns immutable
+    threat evidence or None. Matchers never traverse the graph and never
+    modify it.
+    """
+
+    @property
+    @abstractmethod
+    def applicable_node_types(self) -> FrozenSet[GraphNodeType]:
+        """Node types this matcher should be indexed under in the registry."""
+
+    @abstractmethod
+    def matches(
+        self,
+        graph: PackageGraph,
+        node_id: str,
+    ) -> Optional[ThreatMatch]:
+        """Evaluate one graph node."""
+
+
+@dataclass(frozen=True)
+class DeclarativeThreatMatcher(ThreatMatcher):
+    """
+    Evaluates node-local declarative rules from a canonical ThreatDefinition.
+
+    Every condition on the definition must hold (logical AND). This class
+    performs no graph traversal, package mutation, or reconstruction.
+    """
+
+    definition: ThreatDefinition
+
+    @property
+    def applicable_node_types(self) -> FrozenSet[GraphNodeType]:
+        return self.definition.node_types
+
+    def matches(
+        self,
+        graph: PackageGraph,
+        node_id: str,
+    ) -> Optional[ThreatMatch]:
+        node_type = self._node_type(graph, node_id)
+
+        if node_type not in self.definition.node_types:
+            return None
+
+        if not self._matches(graph, node_id):
+            return None
+
+        return ThreatMatch(
+            definition=self.definition,
+            node_id=node_id,
+            explanation=self._explanation(graph, node_id),
+        )
+
+    def _matches(self, graph: PackageGraph, node_id: str) -> bool:
+        for condition in self.definition.conditions:
+            actual = self._resolve_field(graph, node_id, condition.field)
+            if not self._evaluate_condition(actual, condition):
+                return False
+        return True
+
+    @staticmethod
+    def _node_type(graph: PackageGraph, node_id: str) -> Optional[GraphNodeType]:
+        if node_id in graph.parts:
+            return GraphNodeType.PACKAGE_PART
+        if node_id in graph.relationship_parts:
+            return GraphNodeType.RELATIONSHIP_PART
+        if node_id in graph.relationships:
+            return GraphNodeType.RELATIONSHIP
+        if node_id in graph.content_types:
+            return GraphNodeType.CONTENT_TYPE
+        if node_id in graph.inline_references:
+            return GraphNodeType.INLINE_REFERENCE
+        if node_id == graph.package_root_node:
+            return GraphNodeType.PACKAGE_ROOT
+        return None
+
+    @staticmethod
+    def _resolve_field(graph: PackageGraph, node_id: str, field: str) -> Any:
+        if node_id in graph.relationships:
+            relationship = graph.relationships[node_id]
+            if field == "relationship_type":
+                return relationship.relationship_type
+            if field == "target_mode":
+                return relationship.target_mode.value
+            if field == "target_uri":
+                return relationship.target_uri
+            if field == "resolved_part":
+                return relationship.resolved_part
+            if field == "id":
+                return relationship.id
+
+        if node_id in graph.content_types:
+            content_type = graph.content_types[node_id]
+            if field == "content_type":
+                return content_type.content_type
+            if field == "kind":
+                return content_type.kind.value
+            if field == "extension":
+                return content_type.extension
+            if field == "part_name":
+                return content_type.part_name
+
+        if node_id in graph.parts:
+            part = graph.parts[node_id]
+            if field == "name":
+                return part.name
+
+        if node_id in graph.relationship_parts:
+            rel_part = graph.relationship_parts[node_id]
+            if field == "name":
+                return rel_part.name
+            if field == "owning_part":
+                return rel_part.owning_part
+
+        if node_id in graph.inline_references:
+            inline_ref = graph.inline_references[node_id]
+            if field == "relationship_id":
+                return inline_ref.relationship_id
+            if field == "source_part":
+                return inline_ref.source_part
+            if field == "container_element":
+                return inline_ref.container_element
+
+        return None
+
+    @staticmethod
+    def _evaluate_condition(actual: Any, condition: ThreatCondition) -> bool:
+        if actual is None:
+            return False
+
+        expected = condition.value
+        operator = condition.operator
+
+        if operator is ConditionOperator.EQUALS:
+            return actual == expected
+        if operator is ConditionOperator.CONTAINS:
+            return str(expected) in str(actual)
+        if operator is ConditionOperator.MATCHES_REGEX:
+            return re.search(str(expected), str(actual)) is not None
+
+        return False
+
+    def _explanation(self, graph: PackageGraph, node_id: str) -> str:
+        return self.definition.description

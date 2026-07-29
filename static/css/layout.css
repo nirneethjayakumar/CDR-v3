@@ -1,0 +1,217 @@
+/* layout.css — app shell: nav rail, topbar, content frame */
+
+.app-shell {
+  display: grid;
+  grid-template-columns: var(--rail-width) 1fr;
+  min-height: 100vh;
+}
+
+/* ---------------- Navigation rail ---------------- */
+
+.rail {
+  background: var(--rail-bg);
+  color: var(--rail-text);
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+}
+
+.rail-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-5) var(--sp-5) var(--sp-4);
+  border-bottom: 1px solid var(--rail-border);
+}
+
+.rail-brand-mark {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(155deg, var(--accent-500), var(--accent-900));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-weight: 700;
+  font-size: var(--fs-sm);
+  flex: none;
+}
+
+.rail-brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.rail-brand-text strong {
+  font-size: var(--fs-sm);
+  color: #fff;
+  font-weight: 600;
+}
+
+.rail-brand-text span {
+  font-size: var(--fs-xs);
+  color: var(--rail-text-dim);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.rail-nav {
+  flex: 1;
+  padding: var(--sp-4) var(--sp-3);
+  overflow-y: auto;
+}
+
+.rail-section-label {
+  font-size: var(--fs-xs);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--rail-text-dim);
+  padding: var(--sp-4) var(--sp-3) var(--sp-2);
+}
+
+.rail-link {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-3);
+  border-radius: var(--radius-sm);
+  color: var(--rail-text);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+
+.rail-link:hover {
+  background: var(--rail-bg-raised);
+  text-decoration: none;
+  color: #fff;
+}
+
+.rail-link.is-active {
+  background: var(--rail-active-bg);
+  color: #fff;
+  box-shadow: inset 2px 0 0 var(--accent-500);
+}
+
+.rail-link .icon {
+  width: 16px;
+  text-align: center;
+  flex: none;
+  opacity: 0.9;
+}
+
+.rail-footer {
+  padding: var(--sp-4) var(--sp-5);
+  border-top: 1px solid var(--rail-border);
+  font-size: var(--fs-xs);
+  color: var(--rail-text-dim);
+}
+
+.engine-status {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-1);
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-low);
+  box-shadow: 0 0 0 3px rgba(21, 122, 69, 0.18);
+  flex: none;
+}
+
+/* ---------------- Main column ---------------- */
+
+.main-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.topbar {
+  height: var(--topbar-height);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--sp-6);
+  background: var(--surface-0);
+  border-bottom: 1px solid var(--surface-200);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-sm);
+  color: var(--ink-500);
+}
+
+.breadcrumbs .current {
+  color: var(--ink-900);
+  font-weight: 600;
+}
+
+.topbar-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  font-size: var(--fs-xs);
+  color: var(--ink-500);
+}
+
+.topbar-meta .divider {
+  width: 1px;
+  height: 14px;
+  background: var(--surface-300);
+}
+
+.content {
+  padding: var(--sp-6);
+  flex: 1;
+}
+
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: var(--sp-6);
+  gap: var(--sp-4);
+  flex-wrap: wrap;
+}
+
+.page-header h1 {
+  font-size: var(--fs-xl);
+}
+
+.page-header .subtitle {
+  color: var(--ink-500);
+  font-size: var(--fs-sm);
+  margin-top: var(--sp-1);
+}
+
+.page-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.flash-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-5);
+}
+
+@media (max-width: 960px) {
+  .app-shell { grid-template-columns: 1fr; }
+  .rail { display: none; }
+}

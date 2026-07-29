@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Cross-Evaluation · CDR Platform{% endblock %}
+{% block breadcrumb_current %}Cross-Evaluation{% endblock %}
+
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <h1>CDR Cross-Evaluation</h1>
+    <div class="subtitle">
+      Behavioral comparison of the proposed CDR engine against publicly documented
+      industry expectations. This comparison is behavioral and policy-based, not score-based.
+    </div>
+  </div>
+  <div class="page-actions">
+    <button class="btn btn-secondary js-print" type="button">&#8681; Download PDF</button>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body no-pad">
+    <div class="data-table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Security Aspect</th>
+            <th>Observed CDR Behavior</th>
+            <th>Industry-Expected Behavior</th>
+            <th>Alignment</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="cell-file">Macro handling</td>
+            <td>Macros removed during sanitization</td>
+            <td>Macros must be removed</td>
+            <td><span class="badge badge-low">Aligned</span></td>
+          </tr>
+          <tr>
+            <td class="cell-file">JavaScript in PDFs</td>
+            <td>JavaScript actions removed</td>
+            <td>Active scripts must be neutralized</td>
+            <td><span class="badge badge-low">Aligned</span></td>
+          </tr>
+          <tr>
+            <td class="cell-file">Embedded objects</td>
+            <td>Embedded content removed</td>
+            <td>Embedded objects must be removed</td>
+            <td><span class="badge badge-low">Aligned</span></td>
+          </tr>
+          <tr>
+            <td class="cell-file">Residual indicators</td>
+            <td>Preserved as non-executable references</td>
+            <td>Expected for forensic visibility</td>
+            <td><span class="badge badge-low">Aligned</span></td>
+          </tr>
+          <tr>
+            <td class="cell-file">Policy enforcement</td>
+            <td>HIGH risk files are blocked</td>
+            <td>Policy-based blocking required</td>
+            <td><span class="badge badge-low">Aligned</span></td>
+          </tr>
+          <tr>
+            <td class="cell-file">File usability</td>
+            <td>Sanitized files remain readable</td>
+            <td>Document usability must be preserved</td>
+            <td><span class="badge badge-low">Aligned</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="alert alert-info" style="margin-top: var(--sp-5);">
+  <strong>Conclusion:</strong>&nbsp;The observed behavior of the CDR system aligns with documented
+  industry practices for content disarm and reconstruction systems, confirming the correctness
+  and practical applicability of the approach.
+</div>
+
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  document.querySelector(".js-print").addEventListener("click", () => window.print());
+</script>
+{% endblock %}
