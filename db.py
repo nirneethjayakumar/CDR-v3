@@ -78,13 +78,16 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
         if user_count == 0:
             from werkzeug.security import generate_password_hash
             default_pwd = generate_password_hash("AdminPass123!", method="scrypt")
-            db.execute(
-                """
-                INSERT INTO users (id, username, email, password_hash, account_status, role)
-                VALUES (1, 'default_admin', 'admin@cdr.local', ?, 'ACTIVE', 'ADMIN')
-                """,
-                (default_pwd,),
-            )
+            try:
+                db.execute(
+                    """
+                    INSERT OR IGNORE INTO users (id, username, email, password_hash, account_status, role)
+                    VALUES (1, 'default_admin', 'admin@cdr.local', ?, 'ACTIVE', 'ADMIN')
+                    """,
+                    (default_pwd,),
+                )
+            except (sqlite3.IntegrityError, sqlite3.OperationalError):
+                pass
 
         # ==================================================
         # TABLE: scans
@@ -135,11 +138,20 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
         # ---- Migrations for existing databases
         existing_cols = {row["name"] for row in db.execute("PRAGMA table_info(scans)").fetchall()}
         if "user_id" not in existing_cols:
-            db.execute("ALTER TABLE scans ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
+            except sqlite3.OperationalError:
+                pass
         if "detected_type" not in existing_cols:
-            db.execute("ALTER TABLE scans ADD COLUMN detected_type TEXT")
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN detected_type TEXT")
+            except sqlite3.OperationalError:
+                pass
         if "detected_subtype" not in existing_cols:
-            db.execute("ALTER TABLE scans ADD COLUMN detected_subtype TEXT")
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN detected_subtype TEXT")
+            except sqlite3.OperationalError:
+                pass
 
         db.execute("CREATE INDEX IF NOT EXISTS idx_scans_user_id ON scans(user_id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_scans_sha256 ON scans(sha256)")
@@ -184,13 +196,23 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
 
         existing_det_cols = {row["name"] for row in db.execute("PRAGMA table_info(detections)").fetchall()}
         if "category" not in existing_det_cols:
-            db.execute("ALTER TABLE detections ADD COLUMN category TEXT")
+            try:
+                db.execute("ALTER TABLE detections ADD COLUMN category TEXT")
+            except sqlite3.OperationalError:
+                pass
         if "severity" not in existing_det_cols:
-            db.execute("ALTER TABLE detections ADD COLUMN severity TEXT")
+            try:
+                db.execute("ALTER TABLE detections ADD COLUMN severity TEXT")
+            except sqlite3.OperationalError:
+                pass
         if "threat_id" not in existing_det_cols:
-            db.execute("ALTER TABLE detections ADD COLUMN threat_id TEXT")
+            try:
+                db.execute("ALTER TABLE detections ADD COLUMN threat_id TEXT")
+            except sqlite3.OperationalError:
+                pass
 
         db.execute("CREATE INDEX IF NOT EXISTS idx_detections_scan_id ON detections(scan_id)")
+
 
         # ==================================================
         # TABLE: signatures

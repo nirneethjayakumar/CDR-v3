@@ -13,4 +13,7 @@ data/
 graphs/
 *.db
 *.sqlite3
+*_private_key.pem
+keys/*_private_key.pem
 node_modules/
+
