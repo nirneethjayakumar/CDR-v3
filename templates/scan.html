@@ -9,12 +9,17 @@
     <h1>{{ scan.original_filename }}</h1>
     <div class="subtitle">Forensic scan report &middot; Scan ID {{ scan.id }}</div>
   </div>
-  <div class="page-actions">
+  <div class="page-actions" style="display: flex; gap: var(--sp-2); align-items: center;">
     {% if scan.original_filename.lower().endswith('.pdf') %}
       <a class="btn btn-secondary" href="{{ url_for('split_view', scan_id=scan.id) }}">Open Split View</a>
     {% else %}
       <a class="btn btn-secondary" href="{{ url_for('download', scan_id=scan.id) }}">Download Sanitized File</a>
     {% endif %}
+    <form action="{{ url_for('delete_scan', scan_id=scan.id) }}" method="POST" onsubmit="return confirm('Are you sure you want to permanently delete scan #{{ scan.id }} and remove all stored artifacts?');" style="margin: 0;">
+      <button type="submit" class="btn btn-ghost" style="color: var(--status-high); border: 1px solid rgba(239, 68, 68, 0.3);">
+        Delete Scan
+      </button>
+    </form>
     <a class="btn btn-ghost" href="{{ url_for('dashboard') }}">&larr; Back to Dashboard</a>
   </div>
 </div>
@@ -54,6 +59,74 @@
     </div>
   </div>
 </div>
+
+<!-- ============ Cryptographic Signature Card ============ -->
+<div class="card" style="margin-bottom: var(--sp-6);">
+  <div class="card-header" style="display:flex; align-items:center; justify-content:space-between;">
+    <div>
+      <h2>Cryptographic Signature &amp; Integrity</h2>
+      <div class="subtitle">Public-key audit trail &amp; authenticity verification</div>
+    </div>
+    <div>
+      {% if verification and verification.valid %}
+        <span class="badge badge-low" style="background:#dcfce7; color:#166534; border:1px solid #86efac;">&#10004; Signature Authentic</span>
+      {% elif signature and signature.status == 'VALID' %}
+        <span class="badge badge-low">&#10004; Signed</span>
+      {% else %}
+        <span class="badge badge-neutral">Verification Mode</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="card-body">
+    <div class="kv-grid">
+      <div class="kv-item">
+        <div class="kv-label">Branding Identity</div>
+        <div class="kv-value" style="font-weight:600; color:var(--text-main);">
+          NJCDR &bull; {% if signature and signature.signature_b64 %}Signed &#10004;{% else %}Verification Mode{% endif %}
+        </div>
+      </div>
+      <div class="kv-item">
+        <div class="kv-label">Key Fingerprint</div>
+        <div class="kv-value cell-mono">{{ signature.key_id if signature else key_id }}</div>
+      </div>
+      <div class="kv-item">
+        <div class="kv-label">Cryptographic Algorithm</div>
+        <div class="kv-value cell-mono">{{ signature.algorithm if signature else 'ECDSA-P256-SHA256' }}</div>
+      </div>
+      <div class="kv-item">
+        <div class="kv-label">Signing Timestamp</div>
+        <div class="kv-value cell-mono">{{ signature.signed_at if signature else 'N/A' }}</div>
+      </div>
+    </div>
+
+    {% if signature and signature.signature_b64 %}
+    <div style="margin-top: var(--sp-4);">
+      <div class="kv-label" style="margin-bottom:4px;">ECDSA Digital Signature (Base64)</div>
+      <div class="cell-mono" style="background:var(--surface-subtle); padding:var(--sp-2) var(--sp-3); border-radius:var(--radius-sm); font-size:11px; word-break:break-all;">
+        {{ signature.signature_b64 }}
+      </div>
+    </div>
+    {% endif %}
+
+    <div style="margin-top: var(--sp-4); display:flex; align-items:center; justify-content:space-between;">
+      <div style="font-size:var(--fs-xs); color:var(--text-muted);">
+        {% if verification and verification.valid %}
+          Status: Verified authentic against official public key. Document payload integrity intact.
+        {% elif verification and not verification.valid %}
+          Warning: {{ verification.message }}
+        {% else %}
+          Public-key cryptography verification status available.
+        {% endif %}
+      </div>
+      <form action="{{ url_for('verify_scan', scan_id=scan.id) }}" method="POST" style="margin:0;">
+        <button type="submit" class="btn btn-sm btn-secondary">
+          Re-Verify Signature
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+
 
 <div class="card">
   <div class="card-header">

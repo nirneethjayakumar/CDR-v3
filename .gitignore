@@ -1,0 +1,23 @@
+# Byte-compiled / optimized files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Pytest / Cache
+.pytest_cache/
+
+# Databases
+*.db
+*.sqlite3
+
+# Environment & Private Keys
+.env
+.env.*
+*_private_key.pem
+keys/*_private_key.pem
+
+# Allow public key
+!keys/cdr_public_key.pem
+
+# User workspace uploads / sanitized output
+data/

@@ -4,7 +4,7 @@
 {% block topbar_meta %}
   <span>{{ rows|length }} scans indexed</span>
   <span class="divider"></span>
-  <span>Engine v1</span>
+  <span>Workspace: {{ current_user.username }}</span>
 {% endblock %}
 
 {% block content %}
@@ -12,7 +12,7 @@
 <div class="page-header">
   <div>
     <h1>Security Dashboard</h1>
-    <div class="subtitle">Operational overview of sanitization activity across all processed documents.</div>
+    <div class="subtitle">Operational overview of sanitization activity for <strong>{{ current_user.username }}</strong>.</div>
   </div>
 </div>
 
@@ -21,7 +21,7 @@
   <div class="stat-tile">
     <div class="stat-label">Total Scans</div>
     <div class="stat-value">{{ rows|length }}</div>
-    <div class="stat-foot">All time, all formats</div>
+    <div class="stat-foot">Your workspace documents</div>
   </div>
   <div class="stat-tile">
     <div class="stat-label">Distinct Threat Types</div>
@@ -126,11 +126,18 @@
 
 <!-- ============ Scan history ============ -->
 <div class="card">
-  <div class="card-header">
+  <div class="card-header" style="display: flex; align-items: center; justify-content: space-between;">
     <div>
       <h2>Scan History</h2>
-      <div class="subtitle">Forensic record of every processed document</div>
+      <div class="subtitle">Forensic record of documents processed in your workspace</div>
     </div>
+    {% if rows %}
+    <form action="{{ url_for('clear_history') }}" method="POST" onsubmit="return confirm('WARNING: Are you sure you want to PERMANENTLY CLEAR your entire scan history? All database records and sanitized files in your workspace will be deleted.');" style="margin: 0;">
+      <button type="submit" class="btn btn-sm btn-ghost" style="color: var(--status-high); border: 1px solid rgba(239, 68, 68, 0.3);">
+        Clear All History
+      </button>
+    </form>
+    {% endif %}
   </div>
 
   <div class="table-toolbar">
@@ -157,7 +164,8 @@
             <th class="sortable" data-sort="text">Action <span class="sort-caret">&#9662;</span></th>
             <th class="sortable" data-sort="text" data-col="risk">Risk <span class="sort-caret">&#9662;</span></th>
             <th class="sortable" data-sort="text">Scanned</th>
-            <th>Artifact</th>
+            <th>Artifacts</th>
+            <th style="text-align: right;">Manage</th>
           </tr>
         </thead>
         <tbody>
@@ -166,13 +174,20 @@
             <td class="cell-mono">{{ r.sno }}</td>
             <td class="cell-file"><a href="{{ url_for('scan_detail', scan_id=r.sno) }}">{{ r.original_filename }}</a></td>
             <td>
-              {% if r.threat_found %}
-                <span class="badge badge-neutral">{{ r.threat_found }}</span>
+              {% if r.threat_found and r.threat_found != 'None Detected' %}
+                <span class="badge badge-critical">{{ r.threat_found }}</span>
               {% else %}
-                <span class="cell-mono">&mdash;</span>
+                <span class="badge badge-low">None Detected</span>
               {% endif %}
             </td>
-            <td>{{ r.action or "—" }}</td>
+            <td>
+              {% if r.action and r.action != 'No Sanitization Required' %}
+                <span class="badge badge-medium">{{ r.action }}</span>
+              {% else %}
+                <span class="badge badge-low">No Sanitization Required</span>
+              {% endif %}
+            </td>
+
             <td>
               {% if r.risk_level == 'HIGH' %}
                 <span class="badge badge-critical">High</span>
@@ -192,12 +207,19 @@
                 <a class="btn btn-sm btn-secondary" href="{{ url_for('download', scan_id=r.sno) }}">Download</a>
               {% endif %}
             </td>
+            <td style="text-align: right;">
+              <form action="{{ url_for('delete_scan', scan_id=r.sno) }}" method="POST" onsubmit="return confirm('Permanently delete scan #{{ r.sno }} ({{ r.original_filename }}) and remove all stored files?');" style="display: inline-block; margin: 0;">
+                <button type="submit" class="btn btn-sm btn-ghost" style="color: var(--status-high); padding: 2px 8px;" title="Delete Scan">
+                  &times; Delete
+                </button>
+              </form>
+            </td>
           </tr>
         {% endfor %}
         </tbody>
       </table>
       {% if not rows %}
-      <div class="table-empty">No scans yet. Upload a document above to get started.</div>
+      <div class="table-empty">No scans yet. Upload a document above to get started in your workspace.</div>
       {% endif %}
     </div>
   </div>

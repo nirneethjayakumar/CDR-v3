@@ -1,16 +1,27 @@
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Tuple
 
 from .graph_builder import Builder
 from .graph_validator import GraphValidator
 from .writer import Writer
 from .engine import Engine
-from .transformation.execution_plan import ExecutionPlanBuilder
-
+from .transformation.execution_plan import ExecutionPlan, ExecutionPlanBuilder
+from .threats.threat_matchers import ThreatMatch
 from .threats.threat_loader import ThreatLoader
 from .threats.threat_matcher_factory import ThreatMatcherFactory
 
 
 _DEFAULT_DATABASE_DIR = Path(__file__).parent / "threats" / "database"
+
+
+@dataclass(frozen=True)
+class OOXMLScanReport:
+    """Outcome report containing execution plan and extracted threat evidence."""
+
+    output_path: str
+    plan: ExecutionPlan
+    threat_matches: Tuple[ThreatMatch, ...]
 
 
 class OOXMLCDREngine:
@@ -20,6 +31,7 @@ class OOXMLCDREngine:
     The application layer should call::
 
         OOXMLCDREngine().sanitize(input_path, output_path)
+        # or OOXMLCDREngine().sanitize_with_report(input_path, output_path)
     """
 
     def __init__(self, database_paths: list[Path | str] | None = None) -> None:
@@ -40,8 +52,24 @@ class OOXMLCDREngine:
         self._engine = Engine(registry, plan_builder_factory=ExecutionPlanBuilder)
 
     def sanitize(self, input_path: str, output_path: str) -> str:
+        report = self.sanitize_with_report(input_path, output_path)
+        return report.output_path
+
+    def sanitize_with_report(self, input_path: str, output_path: str) -> OOXMLScanReport:
         graph = self._builder.build(input_path)
         self._validator.validate(graph)
         plan = self._engine.analyze(graph)
         self._writer.write(Path(input_path), plan, Path(output_path))
-        return output_path
+
+        all_matches: list[ThreatMatch] = []
+        for op in plan.operations:
+            for match in op.threat_matches:
+                if match not in all_matches:
+                    all_matches.append(match)
+
+        return OOXMLScanReport(
+            output_path=output_path,
+            plan=plan,
+            threat_matches=tuple(all_matches),
+        )
+

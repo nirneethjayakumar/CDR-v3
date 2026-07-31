@@ -1,69 +1,60 @@
-import os, uuid, hashlib, re, zipfile
+"""
+sanitizer.py — Core PDF and OOXML Document Sanitization Engine.
+
+Performs deep structural threat disarming and reconstruction.
+Preserves all pikepdf PDF neutralization and OOXML package graph sanitization while
+supporting user isolation and per-user workspace paths.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import uuid
+import zipfile
 from pathlib import Path
 from urllib.parse import urlparse
 from pikepdf import Pdf, Name
-from db import get_db, init_db
 
-from ooxml_engine.cdr_engine import OOXMLCDREngine
+from db import get_db
+from workspace import get_user_sanitized_dir
+from ooxml_engine.cdr_engine import OOXMLCDREngine, OOXMLScanReport
 
-# ================= CONFIG =================
-DRIVE_ROOT = "C:/CDR_Output"
-UPLOAD_DIR = os.path.join(DRIVE_ROOT, "uploads")
-OUTPUT_DIR = os.path.join(DRIVE_ROOT, "sanitized")
-DB_PATH = os.path.join(DRIVE_ROOT, "db", "cdr.db")
-
-os.makedirs(UPLOAD_DIR, exist_ok=True)
-os.makedirs(OUTPUT_DIR, exist_ok=True)
-os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-
-init_db(DB_PATH)
 
 # ================= HASH =================
-def compute_sha256(file_path):
+def compute_sha256(file_path: str | Path) -> str:
+    """Compute SHA-256 digest of on-disk file for integrity and deduplication."""
     h = hashlib.sha256()
     with open(file_path, "rb") as f:
         for chunk in iter(lambda: f.read(8192), b""):
             h.update(chunk)
     return h.hexdigest()
 
-# ================= FILE TYPE DETECTION (MAGIC BYTES) =================
-# This replaces filename-extension trust. A file is identified by its actual
-# byte signature / container structure, never by what it is named.
-#
-#   invoice.pdf.exe  -> renamed to invoice.pdf -> head bytes are "MZ", not
-#                        "%PDF-" -> rejected before it ever reaches pikepdf.
-#   malware.zip renamed to report.docx -> valid ZIP magic, but no
-#                        [Content_Types].xml / word|ppt|xl part -> rejected
-#                        as ZIP_NON_OOXML instead of being silently extracted
-#                        and processed as a trusted Office file.
 
+# ================= FILE TYPE DETECTION (MAGIC BYTES) =================
 PDF_MAGIC = b"%PDF-"
 ZIP_MAGIC = b"PK\x03\x04"
-ZIP_EMPTY_MAGIC = b"PK\x05\x06"          # empty archive
-ZIP_SPANNED_MAGIC = b"PK\x07\x08"        # spanned archive
-OLE_MAGIC = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"   # legacy .doc/.xls/.ppt
+ZIP_EMPTY_MAGIC = b"PK\x05\x06"
+ZIP_SPANNED_MAGIC = b"PK\x07\x08"
+OLE_MAGIC = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
 
 
-def _read_head(path, n=8):
+def _read_head(path: str | Path, n: int = 8) -> bytes:
     with open(path, "rb") as f:
         return f.read(n)
 
 
-def _classify_ooxml_zip(path):
+def _classify_ooxml_zip(path: str | Path) -> str | None:
     """
-    Confirms a ZIP-signature file is a genuine OOXML package (not just any
-    ZIP, e.g. a renamed generic archive), and identifies which Office format
-    it actually is by inspecting the *internal part names*, not the filename.
-
-    Returns one of: "DOCX", "PPTX", "XLSX", "OOXML_UNKNOWN", or None
-    (None = valid ZIP, but not an OOXML package at all).
+    Confirms a ZIP-signature file is a genuine OOXML package (not generic ZIP).
+    Returns "DOCX", "PPTX", "XLSX", "OOXML_UNKNOWN", or None.
     """
     try:
         with zipfile.ZipFile(path, "r") as z:
             names = set(z.namelist())
-
             if "[Content_Types].xml" not in names:
-                return None  # a ZIP, but not an OOXML container
+                return None
 
             if any(n.startswith("word/") for n in names):
                 return "DOCX"
@@ -77,32 +68,19 @@ def _classify_ooxml_zip(path):
         return None
 
 
-def detect_file_type(path):
+def detect_file_type(path: str | Path) -> dict[str, str | None]:
     """
     Determines the TRUE file type using magic bytes / container inspection.
-    The filename/extension is never consulted here.
-
-    Returns:
-        {
-          "category": "PDF" | "OOXML" | "OLE" | "ZIP_NON_OOXML" | "UNKNOWN",
-          "subtype":  e.g. "DOCX" / "PPTX" / "XLSX" / "PDF" / "OLE_COMPOUND" / None
-        }
+    The filename extension is never trusted for security classification.
     """
     head = _read_head(path, 8)
 
-    # ---- PDF ----
-    # Strict: header must be at byte 0. The PDF spec technically tolerates
-    # up to ~1024 bytes of leading junk before "%PDF-", but relaxing this
-    # would defeat the exact polyglot/prepended-payload attack this check
-    # exists to catch, so we do not scan ahead for it.
     if head.startswith(PDF_MAGIC):
         return {"category": "PDF", "subtype": "PDF"}
 
-    # ---- Legacy OLE compound file (old-format .doc/.xls/.ppt) ----
     if head.startswith(OLE_MAGIC):
         return {"category": "OLE", "subtype": "OLE_COMPOUND"}
 
-    # ---- ZIP-based container: could be OOXML, or a disguised/generic ZIP ----
     if head.startswith(ZIP_MAGIC) or head.startswith(ZIP_EMPTY_MAGIC) or head.startswith(ZIP_SPANNED_MAGIC):
         subtype = _classify_ooxml_zip(path)
         if subtype:
@@ -113,7 +91,7 @@ def detect_file_type(path):
 
 
 # ================= SCORING =================
-def score(item):
+def score(item: str) -> int:
     s = item.lower()
     if "javascript" in s: return 90
     if "launch" in s: return 90
@@ -125,27 +103,29 @@ def score(item):
     if "metadata" in s: return 20
     return 10
 
-def risk(score):
-    if score >= 70: return "HIGH"
-    if score >= 30: return "MEDIUM"
+
+def risk(score_val: int) -> str:
+    if score_val >= 70: return "HIGH"
+    if score_val >= 30: return "MEDIUM"
     return "LOW"
+
 
 # ================= URL DEFANG =================
 def defang_url(url: str) -> str:
-    """
-    Defang URLs by replacing '.' with '[.]' and ':' with '[:]'
-    """
+    """Defang URLs by replacing '.' with '[.]' and ':' with '[:]'"""
     if not url:
         return url
     url = url.replace(".", "[.]")
     url = url.replace(":", "[:]")
     return url
 
+
 # ================= IOC EXTRACTION =================
 URL_REGEX = re.compile(rb'https?://[^\s<>()"]+')
 IP_REGEX = re.compile(rb'\b(?:\d{1,3}\.){3}\d{1,3}\b')
 
-def extract_iocs_from_bytes(data: bytes):
+
+def extract_iocs_from_bytes(data: bytes) -> tuple[set[str], set[str]]:
     urls, ips = set(), set()
 
     for m in URL_REGEX.findall(data):
@@ -160,18 +140,20 @@ def extract_iocs_from_bytes(data: bytes):
 
     return urls, ips
 
-def extract_domains(urls):
+
+def extract_domains(urls: set[str]) -> set[str]:
     return {urlparse(u).hostname for u in urls if urlparse(u).hostname}
+
 
 # ================= REPORT =================
 class CDRReport:
-    def __init__(self, scan_id, db):
+    def __init__(self, scan_id: int, db):
         self.scan_id = scan_id
         self.db = db
         self.total_score = 0
         self.group_id = str(uuid.uuid4())
 
-    def found(self, item, location, reason):
+    def found(self, item: str, location: str, reason: str):
         s = score(item)
         self.total_score += s
         self.db.execute("""
@@ -180,36 +162,52 @@ class CDRReport:
             VALUES (?, ?, ?, ?, ?, 'FOUND', ?)
         """, (self.scan_id, item, location, str(reason), s, self.group_id))
 
-    def removed(self, item, location, reason):
+    def removed(self, item: str, location: str, reason: str):
         self.db.execute("""
             INSERT INTO detections
             (scan_id, item, location, reason, score, action, group_id)
             VALUES (?, ?, ?, ?, 0, 'REMOVED', ?)
         """, (self.scan_id, item, location, str(reason), self.group_id))
 
+
 # ================= SANITIZER =================
-def sanitize_pdf(input_pdf):
+def sanitize_pdf(
+    input_pdf: str,
+    user_id: int = 1,
+    output_pdf: str | None = None,
+    original_filename: str | None = None,
+) -> str | None:
+    """
+    Sanitize a PDF document and record forensic evidence to the database under user_id.
+    """
     db = get_db()
 
     sha256 = compute_sha256(input_pdf)
-    if db.execute("SELECT 1 FROM scans WHERE sha256=?", (sha256,)).fetchone():
-        return None
+    existing = db.execute(
+        "SELECT output_path FROM scans WHERE user_id=? AND sha256=?",
+        (user_id, sha256),
+    ).fetchone()
+    if existing:
+        return existing["output_path"]
 
     detected = detect_file_type(input_pdf)
+    orig_name = original_filename or Path(input_pdf).name
 
-    output_pdf = os.path.join(
-        OUTPUT_DIR,
-        Path(input_pdf).stem + "_SANITIZED.pdf"
-    )
+    if output_pdf is None:
+        sanitized_dir = get_user_sanitized_dir(user_id)
+        output_pdf = str(sanitized_dir / f"{uuid.uuid4()}_{Path(orig_name).stem}_SANITIZED.pdf")
+
+    os.makedirs(Path(output_pdf).parent, exist_ok=True)
 
     cur = db.execute("""
         INSERT INTO scans
-        (original_filename, sanitized_filename, input_path,
+        (user_id, original_filename, sanitized_filename, input_path,
          output_path, total_score, sha256, risk_level,
          detected_type, detected_subtype)
-        VALUES (?, ?, ?, ?, 0, ?, 'PENDING', ?, ?)
+        VALUES (?, ?, ?, ?, ?, 0, ?, 'PENDING', ?, ?)
     """, (
-        Path(input_pdf).name,
+        user_id,
+        orig_name,
         Path(output_pdf).name,
         input_pdf,
         output_pdf,
@@ -258,16 +256,8 @@ def sanitize_pdf(input_pdf):
                 report.removed("JavaScript", "Catalog", "Removed JS tree")
                 del names_dict[Name.JavaScript]
 
-            # ---- /EmbeddedFile removal (Table 1: "Stores executables inside
-            # PDF"). This name tree is where the PDF spec anchors any file
-            # attached via Insert > Object / File Attachment, independent of
-            # whether a page-level annotation also points at it. Removing
-            # only the annotation (below) and leaving this tree in place
-            # would leave the embedded payload intact and still retrievable
-            # via the catalog, so both must be removed together.
             if Name.EmbeddedFiles in names_dict:
-                report.removed("EmbeddedFile", "Catalog",
-                                "Removed /Names/EmbeddedFiles tree")
+                report.removed("EmbeddedFile", "Catalog", "Removed /Names/EmbeddedFiles tree")
                 del names_dict[Name.EmbeddedFiles]
 
         for i, page in enumerate(pdf.pages):
@@ -285,12 +275,10 @@ def sanitize_pdf(input_pdf):
                 new_annots = []
 
                 for annot in page[Name.Annots]:
-
                     if Name.A in annot:
                         report.removed("Action", pid, "Removed")
                         del annot[Name.A]
 
-                    # 🔧 FIX: Remove direct URI links (prevents click-through)
                     if Name.URI in annot:
                         report.removed("URI", pid, "Removed direct URI")
                         del annot[Name.URI]
@@ -311,14 +299,8 @@ def sanitize_pdf(input_pdf):
                         report.removed("Link", pid, "Dropped")
                         continue
 
-                    # ---- FileAttachment annotation removal (page-level
-                    # anchor for an embedded file). Dropped as a whole
-                    # rather than just stripping /FS, since a FileAttachment
-                    # annotation with no file spec left behind is itself a
-                    # dangling/broken icon on the page.
                     if annot.get(Name.Subtype) == Name.FileAttachment:
-                        report.removed("FileAttachment", pid,
-                                        "Dropped file attachment annotation")
+                        report.removed("FileAttachment", pid, "Dropped file attachment annotation")
                         continue
 
                     new_annots.append(annot)
@@ -342,44 +324,29 @@ def sanitize_pdf(input_pdf):
     return output_pdf
 
 
-# ====================================================================
-# ================= PPT / OLE / OOXML CDR EXTENSION ====================
-# ADDITIVE ONLY — PDF LOGIC ABOVE IS UNTOUCHED
-# ====================================================================
-
-import zipfile
-import shutil
-import xml.etree.ElementTree as ET
-
-OOXML_EXTENSIONS = (".ppt", ".pptx", ".docx", ".xlsx")
-
-# ================= OOXML NAMESPACES =================
-CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
-PR_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
-W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-SS_NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-
-
-def _qn(ns, tag):
-    return f"{{{ns}}}{tag}"
-
-
-def sanitize_ppt_ooxml(input_path: str, output_path: str | None = None) -> str:
+# ================= OOXML SANITIZER =================
+def sanitize_ppt_ooxml_with_report(
+    input_path: str,
+    output_path: str | None = None,
+    user_id: int = 1,
+) -> OOXMLScanReport:
     """
-    Sanitize an OOXML package (docx/pptx/xlsx) using the dependency-aware CDR engine.
+    Sanitize an OOXML package (docx/pptx/xlsx) using the dependency-aware CDR engine
+    and return an OOXMLScanReport containing the execution plan and threat matches.
     """
     input_file = Path(input_path)
     if output_path is None:
-        output_path = str(
-            Path(OUTPUT_DIR) / f"{input_file.stem}_SANITIZED{input_file.suffix}"
-        )
-        print(f"[DEBUG] Writing to: {output_path}")
+        sanitized_dir = get_user_sanitized_dir(user_id)
+        output_path = str(sanitized_dir / f"{uuid.uuid4()}_{input_file.stem}_SANITIZED{input_file.suffix}")
 
-        OOXMLCDREngine().sanitize(str(input_file), output_path)
+    os.makedirs(Path(output_path).parent, exist_ok=True)
+    return OOXMLCDREngine().sanitize_with_report(str(input_file), output_path)
 
-        print(f"[DEBUG] Exists afterwards: {Path(output_path).exists()}")
 
-    OOXMLCDREngine().sanitize(str(input_file), output_path)
-    return output_path
+def sanitize_ppt_ooxml(input_path: str, output_path: str | None = None, user_id: int = 1) -> str:
+    """
+    Sanitize an OOXML package (docx/pptx/xlsx) and return output path.
+    """
+    report = sanitize_ppt_ooxml_with_report(input_path=input_path, output_path=output_path, user_id=user_id)
+    return report.output_path
 
