@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% block title %}IOC Drill-Down: {{ detail.ioc_value }} &middot; CDR Platform{% endblock %}
+{% block breadcrumb_current %}IOC Drill-Down{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <div style="margin-bottom: var(--sp-2);">
+      <a href="{{ url_for('ioc_dashboard') }}" style="color: var(--text-muted); text-decoration: none; font-size: var(--fs-xs); font-family: var(--font-mono);">&larr; Back to Threat Analytics</a>
+    </div>
+    <h1>IOC Drill-Down: <span style="font-family: var(--font-mono); color: var(--color-primary);">{{ detail.ioc_value }}</span></h1>
+    <div class="subtitle">Threat relationship mapping, document correlation, and evidence trail</div>
+  </div>
+</div>
+
+<!-- ============ Summary Metric Cards ============ -->
+<div class="stat-grid" style="grid-template-columns: repeat(4, 1fr); margin-bottom: var(--sp-6);">
+  <div class="stat-tile">
+    <div class="stat-label">Indicator Type</div>
+    <div class="stat-value" style="font-size: var(--fs-xl);">{{ detail.ioc_type }}</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">Total Occurrence Hits</div>
+    <div class="stat-value accent">{{ detail.occurrence_count }}</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">Affected Documents</div>
+    <div class="stat-value">{{ detail.document_count }}</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">Reputation Status</div>
+    <div class="stat-value">
+      {% if detail.reputation_status == 'MALICIOUS' %}
+        <span style="color: #ef4444;">MALICIOUS</span>
+      {% elif detail.reputation_status == 'SUSPICIOUS' %}
+        <span style="color: #f97316;">SUSPICIOUS</span>
+      {% elif detail.reputation_status == 'TRUSTED' %}
+        <span style="color: #22c55e;">TRUSTED</span>
+      {% else %}
+        <span style="color: var(--text-muted);">UNKNOWN</span>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- ============ Reputation Management Card ============ -->
+<div class="card" style="margin-bottom: var(--sp-6);">
+  <div class="card-header" style="display: flex; align-items: center; justify-content: space-between;">
+    <div>
+      <h2>Threat Intelligence &amp; Reputation Management</h2>
+      <div class="subtitle">Assign threat classification metadata (VirusTotal / AbuseIPDB / CISA schema compliant)</div>
+    </div>
+    <div>
+      <span class="badge {% if detail.reputation_status == 'MALICIOUS' %}badge-critical{% elif detail.reputation_status == 'SUSPICIOUS' %}badge-medium{% elif detail.reputation_status == 'TRUSTED' %}badge-low{% else %}badge-neutral{% endif %}">
+        {{ detail.reputation_status }}
+      </span>
+    </div>
+  </div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('ioc_detail_view', ioc_val=detail.ioc_value) }}" style="display: flex; gap: var(--sp-4); align-items: flex-end; flex-wrap: wrap;">
+      <input type="hidden" name="ioc_type" value="{{ detail.ioc_type }}">
+      <div style="flex: 1; min-width: 180px;">
+        <label class="form-label" style="display: block; margin-bottom: 4px; font-size: var(--fs-xs);">Reputation Status</label>
+        <select name="reputation_status" class="select">
+          <option value="UNKNOWN" {% if detail.reputation_status == 'UNKNOWN' %}selected{% endif %}>UNKNOWN (Unverified)</option>
+          <option value="SUSPICIOUS" {% if detail.reputation_status == 'SUSPICIOUS' %}selected{% endif %}>SUSPICIOUS (Heuristic Match)</option>
+          <option value="MALICIOUS" {% if detail.reputation_status == 'MALICIOUS' %}selected{% endif %}>MALICIOUS (Confirmed Threat)</option>
+          <option value="TRUSTED" {% if detail.reputation_status == 'TRUSTED' %}selected{% endif %}>TRUSTED (Allowlisted)</option>
+        </select>
+      </div>
+
+      <div style="width: 140px;">
+        <label class="form-label" style="display: block; margin-bottom: 4px; font-size: var(--fs-xs);">Risk Score (0-100)</label>
+        <input type="number" name="reputation_score" value="{{ detail.reputation_score or 0 }}" min="0" max="100" class="input">
+      </div>
+
+      <div style="flex: 2; min-width: 250px;">
+        <label class="form-label" style="display: block; margin-bottom: 4px; font-size: var(--fs-xs);">Threat Notes / Analyst Assessment</label>
+        <input type="text" name="notes" placeholder="Optional notes or threat feed tags&hellip;" class="input">
+      </div>
+
+      <button type="submit" class="btn btn-primary">Update Reputation</button>
+    </form>
+  </div>
+</div>
+
+<!-- ============ Correlated Documents & Scan Evidence ============ -->
+<div class="card" style="margin-bottom: var(--sp-6); overflow: hidden;">
+  <div class="card-header">
+    <div style="max-width: 100%;">
+      <h2>Correlated Documents &amp; Evidence Records</h2>
+      <div class="subtitle" style="margin-top: 4px;">
+        Scanned documents containing indicator:
+        <div class="cell-mono" style="margin-top: 6px; padding: 6px 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); color: var(--color-primary); font-weight: 600; word-break: break-all; white-space: normal; line-height: 1.4;">
+          {{ detail.ioc_value }}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="card-body no-pad">
+    <div class="table-container data-table-wrap" style="overflow-x: auto; max-width: 100%; width: 100%; -webkit-overflow-scrolling: touch;">
+      <table class="data-table" style="width: 100%; min-width: 950px;">
+        <thead>
+          <tr>
+            <th>Scan ID</th>
+            <th>Document Filename</th>
+            <th>Format</th>
+            <th>Location</th>
+            <th>Evidence / Reason</th>
+            <th>Risk Level</th>
+            <th>Action Taken</th>
+            <th>Scanned At</th>
+            <th style="text-align: right;">Scan Record</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for det in detail.detections %}
+          <tr>
+            <td class="cell-mono">#{{ det.scan_id }}</td>
+            <td class="cell-file">
+              <a href="{{ url_for('scan_detail', scan_id=det.scan_id) }}">{{ det.original_filename }}</a>
+            </td>
+            <td class="cell-mono" style="font-size: var(--fs-xs);">{{ det.detected_type or 'UNKNOWN' }}</td>
+            <td class="cell-mono" style="font-size: var(--fs-xs); word-break: break-all; max-width: 200px;">{{ det.location }}</td>
+            <td style="font-size: var(--fs-xs); font-family: var(--font-mono); max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ det.reason }}">
+              {{ det.reason }}
+            </td>
+            <td>
+              {% if det.risk_level == 'HIGH' %}
+                <span class="badge badge-critical">HIGH</span>
+              {% elif det.risk_level == 'MEDIUM' %}
+                <span class="badge badge-medium">MEDIUM</span>
+              {% else %}
+                <span class="badge badge-low">LOW</span>
+              {% endif %}
+            </td>
+            <td>
+              <span class="badge {% if det.action == 'REMOVED' %}badge-critical{% elif det.action == 'DISARMED' %}badge-medium{% else %}badge-low{% endif %}" style="font-size: 11px;">
+                {{ det.action }}
+              </span>
+            </td>
+            <td class="cell-mono" style="font-size: var(--fs-xs);">{{ det.scanned_at|to_ist }}</td>
+            <td style="text-align: right;">
+              <a class="btn btn-sm btn-ghost" href="{{ url_for('scan_detail', scan_id=det.scan_id) }}">View Scan &rarr;</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<!-- ============ Co-Occurring Threat Indicators ============ -->
+{% if detail.co_occurring_iocs %}
+<div class="card" style="overflow: hidden;">
+  <div class="card-header">
+    <div style="max-width: 100%;">
+      <h2>Co-Occurring Threat Indicators</h2>
+      <div class="subtitle" style="margin-top: 4px;">
+        Other threat indicators discovered in shared scan sessions alongside:
+        <div class="cell-mono" style="margin-top: 6px; padding: 6px 12px; background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); color: var(--color-primary); font-weight: 600; word-break: break-all; white-space: normal; line-height: 1.4;">
+          {{ detail.ioc_value }}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="card-body no-pad">
+    <div class="table-container data-table-wrap" style="overflow-x: auto; max-width: 100%; width: 100%; -webkit-overflow-scrolling: touch;">
+      <table class="data-table" style="width: 100%; min-width: 650px;">
+        <thead>
+          <tr>
+            <th>Co-Occurring Indicator</th>
+            <th>Type</th>
+            <th>Shared Document Count</th>
+            <th style="text-align: right;">Inspect</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for co in detail.co_occurring_iocs %}
+          <tr>
+            <td class="cell-file">
+              <a href="{{ url_for('ioc_detail_view', ioc_val=co.ioc_value) }}" class="cell-mono" style="color: var(--color-primary); font-weight: 600; word-break: break-all;">
+                {{ co.ioc_value }}
+              </a>
+            </td>
+            <td><span class="badge badge-neutral" style="font-size: 11px;">{{ co.ioc_type }}</span></td>
+            <td style="font-weight: 600;">{{ co.co_occurrence_count }} doc(s)</td>
+            <td style="text-align: right;">
+              <a href="{{ url_for('ioc_detail_view', ioc_val=co.ioc_value) }}" class="btn btn-sm btn-secondary">Inspect &rarr;</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

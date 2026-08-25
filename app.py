@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 from collections import Counter
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 import matplotlib
@@ -42,22 +43,33 @@ from auth import (
     get_user_by_id,
 )
 from db import (
+    clear_user_audit_logs,
     clear_user_scan_history,
     delete_user_scan,
     get_db,
     get_scan_signature,
+    get_scan_stages,
     get_signature_by_hash,
+    get_user_audit_logs,
     get_user_cdr_logs,
     get_user_detections,
-    get_user_iocs,
     get_user_scan_by_id,
     get_user_scans,
+    get_ioc_analytics_summary,
+    get_ioc_frequency_list,
+    get_ioc_trends_timeline,
+    get_ioc_detail,
+    update_ioc_reputation,
     init_db,
 )
 from decorators import user_scan_required, verify_scan_ownership
+from rate_limiter import rate_limit
 from sanitizer import compute_sha256
 from scan_coordinator import ScanCoordinator
 from signer import signer
+from structured_logger import configure_structured_logging, log_audit_event
+
+from security import sweep_orphaned_temp_files
 
 from workspace import (
     clear_user_workspace_files,
@@ -71,10 +83,13 @@ from workspace import (
 logger = logging.getLogger(__name__)
 
 # ======================================================
-# APP SETUP & FLASK-LOGIN CONFIG
+# APP SETUP & CONFIG
 # ======================================================
+configure_structured_logging()
+
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "cdr-secret-key-change-in-production-v3")
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB payload cap
 
 login_manager = LoginManager()
 login_manager.init_app(app)
@@ -84,19 +99,56 @@ login_manager.login_message_category = "error"
 
 scan_coordinator = ScanCoordinator()
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
+@app.template_filter("to_ist")
+def format_to_ist(ts_val) -> str:
+    """
+    Converts a UTC timestamp string or datetime object to Indian Standard Time (IST, UTC+05:30).
+    Output format: YYYY-MM-DD HH:MM:SS IST
+    """
+    if not ts_val:
+        return ""
+
+    if isinstance(ts_val, datetime):
+        if ts_val.tzinfo is None:
+            ts_val = ts_val.replace(tzinfo=timezone.utc)
+        return ts_val.astimezone(IST).strftime("%Y-%m-%d %H:%M:%S IST")
+
+    ts_str = str(ts_val).strip()
+    try:
+        if "T" in ts_str:
+            dt = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            clean_str = ts_str.split(".")[0]
+            dt = datetime.strptime(clean_str, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+
+        ist_dt = dt.astimezone(IST)
+        return ist_dt.strftime("%Y-%m-%d %H:%M:%S IST")
+    except Exception:
+        return ts_str
+
 # ======================================================
-# INIT DATABASE
+# INIT DATABASE & SWEEP TEMPORARY FILES
 # ======================================================
 db_path = get_base_dir() / "db" / "cdr.db"
 init_db(db_path)
+sweep_orphaned_temp_files(get_base_dir() / "upload", max_age_seconds=3600)
 
 
 @login_manager.user_loader
 def load_user(user_id: str):
     """Flask-Login user loader callback."""
+    if not user_id:
+        return None
     db = get_db()
     try:
         return get_user_by_id(db, int(user_id))
+    except Exception as exc:
+        logger.warning("Failed to load user session for id=%s: %s", user_id, exc)
+        return None
     finally:
         db.close()
 
@@ -106,6 +158,7 @@ def load_user(user_id: str):
 # ======================================================
 
 @app.route("/login", methods=["GET", "POST"])
+@rate_limit(limit=5, window_sec=60)
 def login():
     if current_user.is_authenticated:
         return redirect(url_for("dashboard"))
@@ -119,10 +172,31 @@ def login():
             user, err = authenticate_user(db, username_or_email, password)
             if user:
                 login_user(user, remember=True)
+                log_audit_event(
+                    stage="AUTHENTICATION",
+                    operation="USER_LOGIN",
+                    user_id=user.id,
+                    severity="INFO",
+                    status="SUCCESS",
+                    metadata={"username": user.username},
+                    ip_address=request.remote_addr,
+                    db=db,
+                )
                 flash(f"Welcome back, {user.username}!", "success")
                 next_page = request.args.get("next")
                 return redirect(next_page or url_for("dashboard"))
             else:
+                log_audit_event(
+                    stage="AUTHENTICATION",
+                    operation="USER_LOGIN_FAILED",
+                    user_id=1,
+                    severity="WARNING",
+                    status="FAILED",
+                    exception_details=err or "Invalid credentials",
+                    metadata={"username_or_email": username_or_email},
+                    ip_address=request.remote_addr,
+                    db=db,
+                )
                 flash(err or "Invalid login credentials.", "error")
         finally:
             db.close()
@@ -131,6 +205,7 @@ def login():
 
 
 @app.route("/register", methods=["GET", "POST"])
+@rate_limit(limit=5, window_sec=60)
 def register():
     if current_user.is_authenticated:
         return redirect(url_for("dashboard"))
@@ -149,9 +224,30 @@ def register():
         try:
             user, err = create_user(db, username, email, password)
             if user:
+                log_audit_event(
+                    stage="AUTHENTICATION",
+                    operation="USER_REGISTER",
+                    user_id=user.id,
+                    severity="INFO",
+                    status="SUCCESS",
+                    metadata={"username": user.username, "email": email},
+                    ip_address=request.remote_addr,
+                    db=db,
+                )
                 flash("Registration successful! Please sign in with your credentials.", "success")
                 return redirect(url_for("login"))
             else:
+                log_audit_event(
+                    stage="AUTHENTICATION",
+                    operation="USER_REGISTER_FAILED",
+                    user_id=1,
+                    severity="WARNING",
+                    status="FAILED",
+                    exception_details=err or "Registration failed",
+                    metadata={"username": username, "email": email},
+                    ip_address=request.remote_addr,
+                    db=db,
+                )
                 flash(err or "Failed to register account.", "error")
         finally:
             db.close()
@@ -162,7 +258,18 @@ def register():
 @app.route("/logout", methods=["POST"])
 @login_required
 def logout():
+    user_id = current_user.id
+    username = current_user.username
     logout_user()
+    log_audit_event(
+        stage="AUTHENTICATION",
+        operation="USER_LOGOUT",
+        user_id=user_id,
+        severity="INFO",
+        status="SUCCESS",
+        metadata={"username": username},
+        ip_address=request.remote_addr,
+    )
     flash("You have been signed out.", "success")
     return redirect(url_for("login"))
 
@@ -194,28 +301,75 @@ def dashboard():
 
 
 # ======================================================
-# IOC DASHBOARD
+# SOC THREAT ANALYTICS & IOC INTELLIGENCE DASHBOARD
 # ======================================================
 @app.route("/ioc")
 @login_required
 def ioc_dashboard():
+    filters = {
+        "ioc_type": request.args.get("ioc_type", "").strip() or None,
+        "severity": request.args.get("severity", "").strip() or None,
+        "doc_type": request.args.get("doc_type", "").strip() or None,
+        "days": request.args.get("days", "").strip() or None,
+        "q": request.args.get("q", "").strip() or None,
+    }
+
     db = get_db()
     try:
-        rows = get_user_iocs(db, current_user.id)
+        summary = get_ioc_analytics_summary(db, current_user.id, filters=filters)
+        indicators = get_ioc_frequency_list(db, current_user.id, filters=filters)
+        days_num = int(filters["days"]) if filters.get("days") and filters["days"].isdigit() else 30
+        timeline = get_ioc_trends_timeline(db, current_user.id, days=days_num)
     finally:
         db.close()
 
-    domains, ips = Counter(), Counter()
+    # Category distribution breakdown for Chart.js / Visualization
+    cat_counts = Counter(ind["ioc_type"] for ind in indicators)
+    sev_counts = Counter(ind["highest_severity"] or "INFO" for ind in indicators)
+    rep_counts = Counter(ind["reputation_status"] or "UNKNOWN" for ind in indicators)
 
-    for r in rows:
-        if r["domains"]:
-            for d in r["domains"].split(","):
-                domains[d.strip()] += 1
-        if r["ips"]:
-            for ip in r["ips"].split(","):
-                ips[ip.strip()] += 1
+    return render_template(
+        "ioc.html",
+        active_nav="ioc",
+        summary=summary,
+        indicators=indicators,
+        timeline=timeline,
+        filters=filters,
+        cat_counts=dict(cat_counts),
+        sev_counts=dict(sev_counts),
+        rep_counts=dict(rep_counts),
+    )
 
-    return render_template("ioc.html", active_nav="ioc", domains=domains, ips=ips)
+
+@app.route("/ioc/detail", methods=["GET", "POST"])
+@app.route("/ioc/detail/<path:ioc_val>", methods=["GET", "POST"])
+@login_required
+def ioc_detail_view(ioc_val: str | None = None):
+    val = ioc_val or request.args.get("value")
+    if not val:
+        flash("No Indicator of Compromise value specified.", "error")
+        return redirect(url_for("ioc_dashboard"))
+
+    db = get_db()
+    try:
+        if request.method == "POST":
+            new_status = request.form.get("reputation_status", "UNKNOWN").upper()
+            new_score = int(request.form.get("reputation_score", "0"))
+            notes = request.form.get("notes", "").strip()
+            ioc_type = request.form.get("ioc_type", "UNKNOWN")
+            if new_status in ("UNKNOWN", "SUSPICIOUS", "MALICIOUS", "TRUSTED"):
+                update_ioc_reputation(db, val, ioc_type, new_status, new_score, notes)
+                flash(f"Updated IOC reputation for '{val}' to {new_status}.", "success")
+
+        detail = get_ioc_detail(db, current_user.id, val)
+    finally:
+        db.close()
+
+    if not detail:
+        flash(f"Indicator '{val}' was not found in your workspace detection history.", "error")
+        return redirect(url_for("ioc_dashboard"))
+
+    return render_template("ioc_detail.html", active_nav="ioc", detail=detail)
 
 
 # ======================================================
@@ -229,6 +383,7 @@ def scan_detail(scan_id: int, scan_row=None):
     try:
         detections = get_user_detections(db, scan_id, current_user.id)
         signature = get_scan_signature(db, scan_id, current_user.id)
+        stages = get_scan_stages(db, scan_id, current_user.id)
     finally:
         db.close()
 
@@ -247,9 +402,78 @@ def scan_detail(scan_id: int, scan_row=None):
         detections=detections,
         signature=signature,
         verification=verification,
+        stages=stages,
         signer_can_sign=signer.can_sign,
         key_id=signer.key_id,
     )
+
+
+@app.route("/scan/<int:scan_id>/provenance")
+@login_required
+@user_scan_required
+def download_provenance(scan_id: int, scan_row=None):
+    if not scan_row or not scan_row.get("provenance_json"):
+        flash("No provenance data available for this scan.", "error")
+        return redirect(url_for("scan_detail", scan_id=scan_id))
+        
+    return Response(
+        scan_row["provenance_json"],
+        mimetype="application/json",
+        headers={"Content-Disposition": f"attachment;filename=scan_{scan_id}_provenance.json"}
+    )
+
+
+@app.route("/scan/<int:scan_id>/yara")
+@login_required
+@user_scan_required
+def download_yara(scan_id: int, scan_row=None):
+    if not scan_row or not scan_row.get("yara_rules"):
+        flash("No YARA rules available for this scan.", "error")
+        return redirect(url_for("scan_detail", scan_id=scan_id))
+        
+    return Response(
+        scan_row["yara_rules"],
+        mimetype="text/plain",
+        headers={"Content-Disposition": f"attachment;filename=scan_{scan_id}_threat_intel.yar"}
+    )
+
+
+# ======================================================
+# AUDIT TRAIL DASHBOARD
+# ======================================================
+@app.route("/audit")
+@login_required
+def audit_logs_view():
+    db = get_db()
+    try:
+        logs = get_user_audit_logs(db, current_user.id, limit=150)
+    finally:
+        db.close()
+
+    return render_template("audit.html", active_nav="audit", logs=logs)
+
+
+@app.route("/audit/clear", methods=["POST"])
+@login_required
+def clear_audit_logs():
+    db = get_db()
+    try:
+        count = clear_user_audit_logs(db, current_user.id)
+        log_audit_event(
+            stage="AUDIT_LOGS",
+            operation="CLEAR_AUDIT_TRAIL",
+            user_id=current_user.id,
+            severity="WARNING",
+            status="SUCCESS",
+            exception_details=f"User cleared {count} audit trail log records.",
+            ip_address=request.remote_addr,
+            db=db,
+        )
+        flash(f"Successfully cleared {count} audit log records.", "success")
+    finally:
+        db.close()
+
+    return redirect(url_for("audit_logs_view"))
 
 
 @app.route("/scan/<int:scan_id>/verify", methods=["GET", "POST"])
@@ -375,6 +599,7 @@ def split_view(scan_id: int, scan_row=None):
 # ======================================================
 @app.route("/upload", methods=["POST"])
 @login_required
+@rate_limit(limit=20, window_sec=60)
 def upload_files():
     files = request.files.getlist("files")
     upload_dir = get_user_upload_dir(current_user.id)
@@ -397,6 +622,7 @@ def upload_files():
             expected_category="PDF",
             user_id=current_user.id,
             original_filename=orig_filename,
+            ip_address=request.remote_addr,
         )
 
         if not result.success:
@@ -412,6 +638,7 @@ def upload_files():
 # ======================================================
 @app.route("/upload-folder", methods=["POST"])
 @login_required
+@rate_limit(limit=20, window_sec=60)
 def upload_folder():
     files = request.files.getlist("files")
     upload_dir = get_user_upload_dir(current_user.id)
@@ -434,6 +661,7 @@ def upload_folder():
             expected_category="PDF",
             user_id=current_user.id,
             original_filename=orig_filename,
+            ip_address=request.remote_addr,
         )
 
         if not result.success:
@@ -448,6 +676,7 @@ def upload_folder():
 # ======================================================
 @app.route("/upload-ppt", methods=["POST"])
 @login_required
+@rate_limit(limit=20, window_sec=60)
 def upload_ppt():
     files = request.files.getlist("files")
     upload_dir = get_user_upload_dir(current_user.id)
@@ -465,15 +694,22 @@ def upload_ppt():
         if not os.path.exists(input_path):
             continue
 
+        ext = Path(orig_filename).suffix.lower()
+        if ext in (".ppt", ".doc", ".xls"):
+            expected = "OLE"
+        else:
+            expected = "OOXML"
+
         result = scan_coordinator.scan(
             input_path=input_path,
-            expected_category="OOXML",
+            expected_category=expected,
             user_id=current_user.id,
             original_filename=orig_filename,
+            ip_address=request.remote_addr,
         )
 
         if not result.success:
-            logger.warning("OOXML upload failed for %s: %s", orig_filename, result.error_message)
+            logger.warning("Presentation/Document upload failed for %s: %s", orig_filename, result.error_message)
             flash(f"Scan failed for {orig_filename}: {result.error_message}", "error")
             continue
 

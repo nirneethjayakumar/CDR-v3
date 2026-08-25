@@ -2,9 +2,9 @@
 {% block title %}Security Dashboard · CDR Platform{% endblock %}
 {% block breadcrumb_current %}Security Dashboard{% endblock %}
 {% block topbar_meta %}
-  <span>{{ rows|length }} scans indexed</span>
-  <span class="divider"></span>
-  <span>Workspace: {{ current_user.username }}</span>
+<span>{{ rows|length }} scans indexed</span>
+<span class="divider"></span>
+<span>Workspace: {{ current_user.username }}</span>
 {% endblock %}
 
 {% block content %}
@@ -12,7 +12,8 @@
 <div class="page-header">
   <div>
     <h1>Security Dashboard</h1>
-    <div class="subtitle">Operational overview of sanitization activity for <strong>{{ current_user.username }}</strong>.</div>
+    <div class="subtitle">Operational overview of sanitization activity for <strong>{{ current_user.username
+        }}</strong>.</div>
   </div>
 </div>
 
@@ -64,8 +65,11 @@
           <input type="file" name="files" accept=".pdf" multiple required class="js-file-input">
           <div class="file-pill-list js-file-list" aria-live="polite"></div>
         </label>
-        <div class="progress-bar js-progress"><div class="fill"></div></div>
-        <button class="btn btn-primary" type="submit" style="width:100%; justify-content:center; margin-top: var(--sp-3);">
+        <div class="progress-bar js-progress">
+          <div class="fill"></div>
+        </div>
+        <button class="btn btn-primary" type="submit"
+          style="width:100%; justify-content:center; margin-top: var(--sp-3);">
           Upload &amp; Scan PDFs
         </button>
       </form>
@@ -89,8 +93,11 @@
           <input type="file" name="files" webkitdirectory multiple required class="js-file-input">
           <div class="file-pill-list js-file-list" aria-live="polite"></div>
         </label>
-        <div class="progress-bar js-progress"><div class="fill"></div></div>
-        <button class="btn btn-primary" type="submit" style="width:100%; justify-content:center; margin-top: var(--sp-3);">
+        <div class="progress-bar js-progress">
+          <div class="fill"></div>
+        </div>
+        <button class="btn btn-primary" type="submit"
+          style="width:100%; justify-content:center; margin-top: var(--sp-3);">
           Upload &amp; Scan Folder
         </button>
       </form>
@@ -102,7 +109,7 @@
     <div class="card-header">
       <div>
         <h3>Office / OOXML</h3>
-        <div class="subtitle">PPTX, DOCX, XLSX</div>
+        <div class="subtitle">PPTX, DOCX, XLSX and OLE binary documents</div>
       </div>
     </div>
     <div class="card-body">
@@ -110,12 +117,15 @@
         <label class="dropzone js-dropzone" tabindex="0">
           <div class="dz-icon" aria-hidden="true">&#128196;</div>
           <div class="dz-title">Drop Office files or browse</div>
-          <div class="dz-formats">Accepts .ppt, .pptx, .docx, .xlsx</div>
+          <div class="dz-formats">Accepts .ppt, .pptx, .docx, .xlsx and OLE documents</div>
           <input type="file" name="files" accept=".ppt,.pptx,.docx,.xlsx" multiple required class="js-file-input">
           <div class="file-pill-list js-file-list" aria-live="polite"></div>
         </label>
-        <div class="progress-bar js-progress"><div class="fill"></div></div>
-        <button class="btn btn-primary" type="submit" style="width:100%; justify-content:center; margin-top: var(--sp-3);">
+        <div class="progress-bar js-progress">
+          <div class="fill"></div>
+        </div>
+        <button class="btn btn-primary" type="submit"
+          style="width:100%; justify-content:center; margin-top: var(--sp-3);">
           Upload &amp; Scan Documents
         </button>
       </form>
@@ -132,8 +142,11 @@
       <div class="subtitle">Forensic record of documents processed in your workspace</div>
     </div>
     {% if rows %}
-    <form action="{{ url_for('clear_history') }}" method="POST" onsubmit="return confirm('WARNING: Are you sure you want to PERMANENTLY CLEAR your entire scan history? All database records and sanitized files in your workspace will be deleted.');" style="margin: 0;">
-      <button type="submit" class="btn btn-sm btn-ghost" style="color: var(--status-high); border: 1px solid rgba(239, 68, 68, 0.3);">
+    <form action="{{ url_for('clear_history') }}" method="POST"
+      onsubmit="return confirm('WARNING: Are you sure you want to PERMANENTLY CLEAR your entire scan history? All database records and sanitized files in your workspace will be deleted.');"
+      style="margin: 0;">
+      <button type="submit" class="btn btn-sm btn-ghost"
+        style="color: var(--status-high); border: 1px solid rgba(239, 68, 68, 0.3);">
         Clear All History
       </button>
     </form>
@@ -143,7 +156,8 @@
   <div class="table-toolbar">
     <div class="search-input-wrap">
       <span class="icon" aria-hidden="true">&#8981;</span>
-      <input type="text" class="input js-table-search" placeholder="Search by filename, threat, or action&hellip;" aria-label="Search scan history">
+      <input type="text" class="input js-table-search" placeholder="Search by filename, threat, or action&hellip;"
+        aria-label="Search scan history">
     </div>
     <select class="select js-risk-filter" aria-label="Filter by risk level">
       <option value="">All risk levels</option>
@@ -163,59 +177,73 @@
             <th class="sortable" data-sort="text">Threat <span class="sort-caret">&#9662;</span></th>
             <th class="sortable" data-sort="text">Action <span class="sort-caret">&#9662;</span></th>
             <th class="sortable" data-sort="text" data-col="risk">Risk <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text">Status <span class="sort-caret">&#9662;</span></th>
             <th class="sortable" data-sort="text">Scanned</th>
             <th>Artifacts</th>
             <th style="text-align: right;">Manage</th>
           </tr>
         </thead>
         <tbody>
-        {% for r in rows %}
+          {% for r in rows %}
           <tr data-risk="{{ r.risk_level }}">
             <td class="cell-mono">{{ r.sno }}</td>
-            <td class="cell-file"><a href="{{ url_for('scan_detail', scan_id=r.sno) }}">{{ r.original_filename }}</a></td>
+            <td class="cell-file"><a href="{{ url_for('scan_detail', scan_id=r.sno) }}">{{ r.original_filename }}</a>
+            </td>
             <td>
               {% if r.threat_found and r.threat_found != 'None Detected' %}
-                <span class="badge badge-critical">{{ r.threat_found }}</span>
+              <span class="badge badge-critical">{{ r.threat_found }}</span>
               {% else %}
-                <span class="badge badge-low">None Detected</span>
+              <span class="badge badge-low">None Detected</span>
               {% endif %}
             </td>
             <td>
               {% if r.action and r.action != 'No Sanitization Required' %}
-                <span class="badge badge-medium">{{ r.action }}</span>
+              <span class="badge badge-medium">{{ r.action }}</span>
               {% else %}
-                <span class="badge badge-low">No Sanitization Required</span>
+              <span class="badge badge-low">No Sanitization Required</span>
               {% endif %}
             </td>
 
             <td>
               {% if r.risk_level == 'HIGH' %}
-                <span class="badge badge-critical">High</span>
+              <span class="badge badge-critical">High</span>
               {% elif r.risk_level == 'MEDIUM' %}
-                <span class="badge badge-medium">Medium</span>
+              <span class="badge badge-medium">Medium</span>
               {% elif r.risk_level == 'LOW' %}
-                <span class="badge badge-low">Low</span>
+              <span class="badge badge-low">Low</span>
               {% else %}
-                <span class="badge badge-neutral">{{ r.risk_level }}</span>
+              <span class="badge badge-neutral">{{ r.risk_level }}</span>
               {% endif %}
             </td>
-            <td class="cell-mono">{{ r.scanned_at }}</td>
+            <td>
+              {% if r.status == 'COMPLETED' %}
+              <span class="badge badge-low" style="font-size: 11px;">COMPLETED</span>
+              {% elif r.status == 'FAILED' %}
+              <span class="badge badge-critical" style="font-size: 11px;">FAILED</span>
+              {% else %}
+              <span class="badge badge-neutral" style="font-size: 11px;">{{ r.status or 'COMPLETED' }}</span>
+              {% endif %}
+            </td>
+            <td class="cell-mono">{{ r.scanned_at|to_ist }}</td>
             <td>
               {% if r.original_filename.lower().endswith('.pdf') %}
-                <a class="btn btn-sm btn-secondary" href="{{ url_for('split_view', scan_id=r.sno) }}">Split View</a>
+              <a class="btn btn-sm btn-secondary" href="{{ url_for('split_view', scan_id=r.sno) }}">Split View</a>
               {% else %}
-                <a class="btn btn-sm btn-secondary" href="{{ url_for('download', scan_id=r.sno) }}">Download</a>
+              <a class="btn btn-sm btn-secondary" href="{{ url_for('download', scan_id=r.sno) }}">Download</a>
               {% endif %}
             </td>
             <td style="text-align: right;">
-              <form action="{{ url_for('delete_scan', scan_id=r.sno) }}" method="POST" onsubmit="return confirm('Permanently delete scan #{{ r.sno }} ({{ r.original_filename }}) and remove all stored files?');" style="display: inline-block; margin: 0;">
-                <button type="submit" class="btn btn-sm btn-ghost" style="color: var(--status-high); padding: 2px 8px;" title="Delete Scan">
+              <form action="{{ url_for('delete_scan', scan_id=r.sno) }}" method="POST"
+                onsubmit="return confirm('Permanently delete scan #{{ r.sno }} ({{ r.original_filename }}) and remove all stored files?');"
+                style="display: inline-block; margin: 0;">
+                <button type="submit" class="btn btn-sm btn-ghost" style="color: var(--status-high); padding: 2px 8px;"
+                  title="Delete Scan">
                   &times; Delete
                 </button>
               </form>
             </td>
           </tr>
-        {% endfor %}
+          {% endfor %}
         </tbody>
       </table>
       {% if not rows %}

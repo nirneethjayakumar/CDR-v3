@@ -15,6 +15,12 @@
     {% else %}
       <a class="btn btn-secondary" href="{{ url_for('download', scan_id=scan.id) }}">Download Sanitized File</a>
     {% endif %}
+    {% if scan.provenance_json %}
+      <a class="btn btn-secondary" href="{{ url_for('download_provenance', scan_id=scan.id) }}">Download JSON Provenance</a>
+    {% endif %}
+    {% if scan.yara_rules %}
+      <a class="btn btn-secondary" href="{{ url_for('download_yara', scan_id=scan.id) }}">Export .yar</a>
+    {% endif %}
     <form action="{{ url_for('delete_scan', scan_id=scan.id) }}" method="POST" onsubmit="return confirm('Are you sure you want to permanently delete scan #{{ scan.id }} and remove all stored artifacts?');" style="margin: 0;">
       <button type="submit" class="btn btn-ghost" style="color: var(--status-high); border: 1px solid rgba(239, 68, 68, 0.3);">
         Delete Scan
@@ -49,14 +55,74 @@
         <div class="kv-value cell-mono">{{ scan.id }}</div>
       </div>
       <div class="kv-item">
+        <div class="kv-label">Lifecycle Status</div>
+        <div class="kv-value cell-mono">
+          <span class="badge {% if scan.status == 'COMPLETED' %}badge-low{% elif scan.status == 'FAILED' %}badge-critical{% else %}badge-neutral{% endif %}">{{ scan.status or 'COMPLETED' }}</span>
+        </div>
+      </div>
+      <div class="kv-item">
         <div class="kv-label">Risk Score</div>
         <div class="kv-value cell-mono">{{ scan.total_score }}</div>
+      </div>
+      <div class="kv-item">
+        <div class="kv-label">Execution Duration</div>
+        <div class="kv-value cell-mono">{{ scan.duration_ms or 0 }} ms</div>
       </div>
       <div class="kv-item">
         <div class="kv-label">SHA-256</div>
         <div class="kv-value cell-mono">{{ scan.sha256 }}</div>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- ============ Persistent Scan Lifecycle & Stage Timeline ============ -->
+<div class="card" style="margin-bottom: var(--sp-6);">
+  <div class="card-header" style="display:flex; align-items:center; justify-content:space-between;">
+    <div>
+      <h2>Processing Pipeline Stage Timeline</h2>
+      <div class="subtitle">Persistent scan lifecycle &amp; stage execution metrics</div>
+    </div>
+    <div>
+      {% if scan.status == 'COMPLETED' %}
+        <span class="badge badge-low" style="background:#dcfce7; color:#166534; border:1px solid #86efac;">&#10004; Pipeline Completed</span>
+      {% elif scan.status == 'FAILED' %}
+        <span class="badge badge-critical">&#10008; Pipeline Failed</span>
+      {% else %}
+        <span class="badge badge-medium">Processing</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="card-body">
+    {% if stages %}
+    <div style="display: flex; flex-direction: column; gap: var(--sp-3);">
+      {% for stage in stages %}
+      <div style="display: flex; align-items: center; justify-content: space-between; padding: var(--sp-3) var(--sp-4); background: rgba(255,255,255,0.03); border: 1px solid var(--border-subtle); border-radius: var(--radius-md);">
+        <div style="display: flex; align-items: center; gap: var(--sp-3);">
+          {% if stage.status == 'COMPLETED' %}
+            <span style="color: #22c55e; font-weight: bold;">&#10004;</span>
+          {% elif stage.status == 'FAILED' %}
+            <span style="color: #ef4444; font-weight: bold;">&#10008;</span>
+          {% else %}
+            <span style="color: #3b82f6; font-weight: bold;">&#9679;</span>
+          {% endif %}
+          <div>
+            <strong style="font-size: var(--fs-sm); font-family: var(--font-mono);">{{ stage.stage_name }}</strong>
+            {% if stage.error_message %}
+              <div style="font-size: var(--fs-xs); color: #ef4444; margin-top: 2px;">{{ stage.error_message }}</div>
+            {% endif %}
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: var(--sp-4);">
+          <span class="cell-mono" style="font-size: var(--fs-xs); color: var(--text-muted);">{{ stage.duration_ms }} ms</span>
+          <span class="badge {% if stage.status == 'COMPLETED' %}badge-low{% elif stage.status == 'FAILED' %}badge-critical{% else %}badge-neutral{% endif %}" style="font-size: 11px;">{{ stage.status }}</span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+      <div style="color: var(--text-muted); font-size: var(--fs-sm);">Stage lifecycle execution recorded during pipeline run.</div>
+    {% endif %}
   </div>
 </div>
 

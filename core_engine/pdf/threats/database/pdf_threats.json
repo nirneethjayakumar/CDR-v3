@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0",
+  "definitions": [
+    {
+      "id": "PDF-OPENACTION-001",
+      "name": "PDF OpenAction Detection",
+      "category": "interactive_action",
+      "severity": "high",
+      "description": "Detects malicious OpenAction actions executed automatically when the document is opened.",
+      "node_types": ["pdf_action"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "OpenAction"
+        }
+      ]
+    },
+    {
+      "id": "PDF-JAVASCRIPT-001",
+      "name": "PDF Embedded JavaScript",
+      "category": "javascript",
+      "severity": "high",
+      "description": "Detects JavaScript directly embedded within dictionaries or fields.",
+      "node_types": ["pdf_javascript"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "/JS"
+        }
+      ]
+    },
+    {
+      "id": "PDF-JAVASCRIPT-002",
+      "name": "PDF Embedded JavaScript (Alternative Name)",
+      "category": "javascript",
+      "severity": "high",
+      "description": "Detects JavaScript directly embedded within dictionaries or fields using the /JavaScript key.",
+      "node_types": ["pdf_javascript"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "/JavaScript"
+        }
+      ]
+    },
+    {
+      "id": "PDF-AA-001",
+      "name": "PDF Additional Actions",
+      "category": "interactive_action",
+      "severity": "medium",
+      "description": "Detects interactive actions tied to events like mouse clicks or page turns.",
+      "node_types": ["pdf_action"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "AA"
+        }
+      ]
+    }
+  ]
+}

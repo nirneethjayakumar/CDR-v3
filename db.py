@@ -24,6 +24,12 @@ logger = logging.getLogger(__name__)
 DB_PATH: Optional[Path] = None
 
 
+def get_default_db_path() -> Path:
+    """Return the canonical database path inside the application data directory."""
+    from workspace import get_base_dir
+    return get_base_dir() / "db" / "cdr.db"
+
+
 def get_db(db_path: Optional[str | Path] = None) -> sqlite3.Connection:
     """
     Returns a SQLite connection with Row factory and Foreign Keys enabled.
@@ -34,8 +40,10 @@ def get_db(db_path: Optional[str | Path] = None) -> sqlite3.Connection:
     elif DB_PATH:
         path = DB_PATH
     else:
-        path = Path("cdr.db")
+        path = get_default_db_path()
+        DB_PATH = path
 
+    os.makedirs(path.parent, exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
@@ -48,7 +56,7 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
     """
     global DB_PATH
 
-    DB_PATH = Path(db_path) if db_path else Path("cdr.db")
+    DB_PATH = Path(db_path) if db_path else get_default_db_path()
     os.makedirs(DB_PATH.parent, exist_ok=True)
 
     with get_db(DB_PATH) as db:
@@ -59,8 +67,8 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
         db.execute("""
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL,
-            email TEXT UNIQUE NOT NULL,
+            username TEXT UNIQUE NOT NULL COLLATE NOCASE,
+            email TEXT UNIQUE NOT NULL COLLATE NOCASE,
             password_hash TEXT NOT NULL,
             account_status TEXT NOT NULL DEFAULT 'ACTIVE',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -152,9 +160,96 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
                 db.execute("ALTER TABLE scans ADD COLUMN detected_subtype TEXT")
             except sqlite3.OperationalError:
                 pass
+        if "status" not in existing_cols:
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN status TEXT NOT NULL DEFAULT 'COMPLETED'")
+            except sqlite3.OperationalError:
+                pass
+        if "current_stage" not in existing_cols:
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN current_stage TEXT DEFAULT 'COMPLETED'")
+            except sqlite3.OperationalError:
+                pass
+        if "error_message" not in existing_cols:
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN error_message TEXT")
+            except sqlite3.OperationalError:
+                pass
+        if "created_at" not in existing_cols:
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN created_at DATETIME DEFAULT CURRENT_TIMESTAMP")
+            except sqlite3.OperationalError:
+                pass
+        if "updated_at" not in existing_cols:
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN updated_at DATETIME DEFAULT CURRENT_TIMESTAMP")
+            except sqlite3.OperationalError:
+                pass
+        if "duration_ms" not in existing_cols:
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN duration_ms INTEGER DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
+        if "provenance_json" not in existing_cols:
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN provenance_json TEXT")
+            except sqlite3.OperationalError:
+                pass
+        if "yara_rules" not in existing_cols:
+            try:
+                db.execute("ALTER TABLE scans ADD COLUMN yara_rules TEXT")
+            except sqlite3.OperationalError:
+                pass
 
         db.execute("CREATE INDEX IF NOT EXISTS idx_scans_user_id ON scans(user_id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_scans_sha256 ON scans(sha256)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_scans_status ON scans(status)")
+
+        # ==================================================
+        # TABLE: scan_stages
+        # Stores granular lifecycle stages & metrics per scan
+        # ==================================================
+        db.execute("""
+        CREATE TABLE IF NOT EXISTS scan_stages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER NOT NULL,
+            stage_name TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'IN_PROGRESS',
+            started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            completed_at DATETIME,
+            duration_ms INTEGER DEFAULT 0,
+            error_message TEXT,
+            metadata_json TEXT,
+            FOREIGN KEY (scan_id) REFERENCES scans(id) ON DELETE CASCADE
+        )
+        """)
+
+        db.execute("CREATE INDEX IF NOT EXISTS idx_scan_stages_scan_id ON scan_stages(scan_id)")
+
+        # ==================================================
+        # TABLE: audit_logs
+        # Structured immutable audit trail for security and analytics
+        # ==================================================
+        db.execute("""
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            scan_id INTEGER,
+            user_id INTEGER NOT NULL DEFAULT 1,
+            stage TEXT NOT NULL,
+            operation TEXT NOT NULL,
+            execution_time_ms INTEGER DEFAULT 0,
+            severity TEXT NOT NULL DEFAULT 'INFO',
+            status TEXT NOT NULL DEFAULT 'SUCCESS',
+            exception_details TEXT,
+            metadata_json TEXT,
+            ip_address TEXT,
+            timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """)
+
+        db.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_scan_id ON audit_logs(scan_id)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id ON audit_logs(user_id)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp)")
 
         # ==================================================
         # TABLE: detections
@@ -249,6 +344,28 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
 
         db.execute("CREATE INDEX IF NOT EXISTS idx_signatures_scan_id ON signatures(scan_id)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_signatures_sha256 ON signatures(sha256)")
+
+        # ==================================================
+        # TABLE: ioc_reputation
+        # Stores reputation metadata for threat indicators
+        # ==================================================
+        db.execute("""
+        CREATE TABLE IF NOT EXISTS ioc_reputation (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ioc_value TEXT UNIQUE NOT NULL,
+            ioc_type TEXT NOT NULL,
+            reputation_status TEXT NOT NULL DEFAULT 'UNKNOWN',
+            reputation_score INTEGER DEFAULT 0,
+            last_checked_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            notes_json TEXT
+        )
+        """)
+
+        db.execute("CREATE INDEX IF NOT EXISTS idx_ioc_rep_val ON ioc_reputation(ioc_value)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_ioc_rep_type ON ioc_reputation(ioc_type)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_ioc_rep_status ON ioc_reputation(reputation_status)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_detections_item ON detections(item)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_detections_reason ON detections(reason)")
 
 
 
@@ -408,6 +525,8 @@ def get_user_cdr_logs(db, user_id: int) -> list[CDRLogRow]:
             "sha256": s["sha256"],
             "group_id": s["group_id"],
             "risk_level": s["risk_level"],
+            "status": s["status"] if "status" in s.keys() and s["status"] else "COMPLETED",
+            "current_stage": s["current_stage"] if "current_stage" in s.keys() and s["current_stage"] else "COMPLETED",
             "detected_type": s["detected_type"],
             "detected_subtype": s["detected_subtype"],
             "scanned_at": s["scanned_at"],
@@ -590,3 +709,449 @@ def get_signature_by_hash(db, sha256: str) -> Optional[sqlite3.Row]:
         "SELECT * FROM signatures WHERE sha256 = ? ORDER BY id DESC LIMIT 1",
         (sha256,),
     ).fetchone()
+
+
+# ====================================================================
+# PERSISTENT LIFECYCLE REPOSITORY LAYER
+# ====================================================================
+
+def create_initial_scan(
+    db,
+    user_id: int,
+    original_filename: str,
+    input_path: str,
+) -> int:
+    """
+    Creates an immediate persistent scan record with 'CREATED' status before processing begins.
+    """
+    cursor = db.execute(
+        """
+        INSERT INTO scans (
+            user_id, original_filename, sanitized_filename, input_path,
+            output_path, total_score, risk_level, status, current_stage
+        )
+        VALUES (?, ?, '', ?, '', 0, 'PENDING', 'CREATED', 'INITIALIZATION')
+        """,
+        (user_id, original_filename, input_path),
+    )
+    return cursor.lastrowid
+
+
+def record_stage_start(db, scan_id: int, stage_name: str) -> int:
+    """
+    Records the start of an intermediate processing stage.
+    """
+    cursor = db.execute(
+        """
+        INSERT INTO scan_stages (scan_id, stage_name, status, started_at)
+        VALUES (?, ?, 'IN_PROGRESS', CURRENT_TIMESTAMP)
+        """,
+        (scan_id, stage_name),
+    )
+    db.execute(
+        "UPDATE scans SET current_stage = ?, status = 'PROCESSING', updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+        (stage_name, scan_id),
+    )
+    return cursor.lastrowid
+
+
+def record_stage_end(
+    db,
+    stage_id: int,
+    status: str = "COMPLETED",
+    error_message: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+    duration_ms: int = 0,
+) -> None:
+    """
+    Records the completion or failure of an intermediate processing stage.
+    """
+    import json
+    metadata_json = json.dumps(metadata) if metadata else None
+    db.execute(
+        """
+        UPDATE scan_stages
+        SET status = ?, completed_at = CURRENT_TIMESTAMP, duration_ms = ?, error_message = ?, metadata_json = ?
+        WHERE id = ?
+        """,
+        (status, duration_ms, error_message, metadata_json, stage_id),
+    )
+
+
+def update_scan_lifecycle(
+    db,
+    scan_id: int,
+    status: str,
+    current_stage: str,
+    total_score: Optional[int] = None,
+    risk_level: Optional[str] = None,
+    output_path: Optional[str] = None,
+    sanitized_filename: Optional[str] = None,
+    sha256: Optional[str] = None,
+    detected_type: Optional[str] = None,
+    detected_subtype: Optional[str] = None,
+    error_message: Optional[str] = None,
+    duration_ms: Optional[int] = None,
+) -> None:
+    """
+    Updates the overall scan status, stage, risk level, output paths, and execution metrics.
+    """
+    query = """
+        UPDATE scans
+        SET status = ?,
+            current_stage = ?,
+            updated_at = CURRENT_TIMESTAMP
+    """
+    params: list[Any] = [status, current_stage]
+
+    if total_score is not None:
+        query += ", total_score = ?"
+        params.append(total_score)
+    if risk_level is not None:
+        query += ", risk_level = ?"
+        params.append(risk_level)
+    if output_path is not None:
+        query += ", output_path = ?"
+        params.append(output_path)
+    if sanitized_filename is not None:
+        query += ", sanitized_filename = ?"
+        params.append(sanitized_filename)
+    if sha256 is not None:
+        query += ", sha256 = ?"
+        params.append(sha256)
+    if detected_type is not None:
+        query += ", detected_type = ?"
+        params.append(detected_type)
+    if detected_subtype is not None:
+        query += ", detected_subtype = ?"
+        params.append(detected_subtype)
+    if error_message is not None:
+        query += ", error_message = ?"
+        params.append(error_message)
+    if duration_ms is not None:
+        query += ", duration_ms = ?"
+        params.append(duration_ms)
+
+    query += " WHERE id = ?"
+    params.append(scan_id)
+
+    db.execute(query, params)
+
+
+def insert_audit_log(
+    db: Any = None,
+    scan_id: Optional[int] = None,
+    user_id: int = 1,
+    stage: str = "SYSTEM",
+    operation: str = "UNKNOWN",
+    execution_time_ms: int = 0,
+    severity: str = "INFO",
+    status: str = "SUCCESS",
+    exception_details: Optional[str] = None,
+    metadata: Optional[dict[str, Any]] = None,
+    ip_address: Optional[str] = None,
+) -> None:
+    """
+    Inserts a structured audit trail event into audit_logs.
+    """
+    import json
+    metadata_json = json.dumps(metadata) if metadata else None
+
+    close_after = False
+    if db is None:
+        db = get_db()
+        close_after = True
+
+    try:
+        db.execute(
+            """
+            INSERT INTO audit_logs (
+                scan_id, user_id, stage, operation, execution_time_ms,
+                severity, status, exception_details, metadata_json, ip_address
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                scan_id,
+                user_id,
+                stage,
+                operation,
+                execution_time_ms,
+                severity,
+                status,
+                exception_details,
+                metadata_json,
+                ip_address,
+            ),
+        )
+        db.commit()
+    finally:
+        if close_after:
+            db.close()
+
+
+def get_user_audit_logs(db, user_id: int, limit: int = 100, offset: int = 0) -> list[sqlite3.Row]:
+    """
+    Fetch queryable audit logs for a specific user.
+    """
+    return db.execute(
+        """
+        SELECT * FROM audit_logs
+        WHERE user_id = ?
+        ORDER BY timestamp DESC
+        LIMIT ? OFFSET ?
+        """,
+        (user_id, limit, offset),
+    ).fetchall()
+
+
+def clear_user_audit_logs(db, user_id: int) -> int:
+    """
+    Clears all audit log entries for a single user.
+    Returns count of deleted log entries.
+    """
+    cursor = db.execute("DELETE FROM audit_logs WHERE user_id = ?", (user_id,))
+    deleted_count = cursor.rowcount
+    db.commit()
+    return deleted_count
+
+
+def get_scan_stages(db, scan_id: int, user_id: Optional[int] = None) -> list[sqlite3.Row]:
+    """
+    Fetch all recorded stage executions for a scan.
+    """
+    if user_id is not None:
+        return db.execute(
+            """
+            SELECT st.* FROM scan_stages st
+            JOIN scans s ON st.scan_id = s.id
+            WHERE st.scan_id = ? AND s.user_id = ?
+            ORDER BY st.id ASC
+            """,
+            (scan_id, user_id),
+        ).fetchall()
+
+    return db.execute(
+        "SELECT * FROM scan_stages WHERE scan_id = ? ORDER BY id ASC",
+        (scan_id,),
+    ).fetchall()
+
+
+# ====================================================================
+# SOC THREAT ANALYTICS & REPUTATION ENGINE
+# Efficient SQL aggregations for IOC intelligence dashboard
+# ====================================================================
+
+def get_ioc_analytics_summary(db, user_id: int, filters: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """
+    Computes aggregated threat intelligence metrics over all user detections using SQL aggregations.
+    """
+    base_where = "WHERE s.user_id = ?"
+    params: list[Any] = [user_id]
+
+    if filters:
+        if filters.get("ioc_type"):
+            base_where += " AND d.item = ?"
+            params.append(filters["ioc_type"])
+        if filters.get("severity"):
+            base_where += " AND d.severity = ?"
+            params.append(filters["severity"])
+        if filters.get("doc_type"):
+            base_where += " AND s.detected_type = ?"
+            params.append(filters["doc_type"])
+        if filters.get("days"):
+            base_where += " AND s.scanned_at >= DATE('now', '-' || ? || ' days')"
+            params.append(filters["days"])
+        if filters.get("q"):
+            q_str = f"%{filters['q']}%"
+            base_where += " AND (d.reason LIKE ? OR d.item LIKE ? OR s.original_filename LIKE ?)"
+            params.extend([q_str, q_str, q_str])
+
+    sql = f"""
+        SELECT
+            COUNT(DISTINCT d.reason) as total_unique_iocs,
+            COUNT(DISTINCT CASE WHEN d.item = 'Domain' THEN d.reason END) as unique_domains,
+            COUNT(DISTINCT CASE WHEN d.item IN ('External IP', 'IP') THEN d.reason END) as unique_ips,
+            COUNT(DISTINCT CASE WHEN d.item IN ('URI', 'URL') THEN d.reason END) as unique_urls,
+            COUNT(DISTINCT CASE WHEN d.item IN ('Hash', 'Payload Hash') THEN d.reason END) as unique_hashes,
+            COUNT(DISTINCT CASE WHEN d.item IN ('Email', 'Email Address') THEN d.reason END) as unique_emails,
+            COUNT(DISTINCT CASE WHEN d.item IN ('FilePath', 'File Path') THEN d.reason END) as unique_file_paths,
+            COUNT(DISTINCT d.category) as threat_categories_count,
+            COUNT(DISTINCT s.id) as total_scans_analyzed,
+            COUNT(DISTINCT CASE WHEN s.risk_level IN ('HIGH', 'CRITICAL') OR s.total_score > 0 THEN s.id END) as malicious_doc_count
+        FROM detections d
+        JOIN scans s ON d.scan_id = s.id
+        {base_where}
+    """
+    row = db.execute(sql, params).fetchone()
+    return dict(row) if row else {
+        "total_unique_iocs": 0, "unique_domains": 0, "unique_ips": 0, "unique_urls": 0,
+        "unique_hashes": 0, "unique_emails": 0, "unique_file_paths": 0, "threat_categories_count": 0,
+        "total_scans_analyzed": 0, "malicious_doc_count": 0,
+    }
+
+
+def get_ioc_frequency_list(db, user_id: int, filters: Optional[dict[str, Any]] = None) -> list[dict[str, Any]]:
+    """
+    Aggregates distinct IOC values with frequency counts, document count, latest seen, category, severity, reputation.
+    """
+    base_where = "WHERE s.user_id = ?"
+    params: list[Any] = [user_id]
+
+    if filters:
+        if filters.get("ioc_type"):
+            base_where += " AND d.item = ?"
+            params.append(filters["ioc_type"])
+        if filters.get("severity"):
+            base_where += " AND d.severity = ?"
+            params.append(filters["severity"])
+        if filters.get("doc_type"):
+            base_where += " AND s.detected_type = ?"
+            params.append(filters["doc_type"])
+        if filters.get("days"):
+            base_where += " AND s.scanned_at >= DATE('now', '-' || ? || ' days')"
+            params.append(filters["days"])
+        if filters.get("q"):
+            q_str = f"%{filters['q']}%"
+            base_where += " AND (d.reason LIKE ? OR d.item LIKE ? OR s.original_filename LIKE ?)"
+            params.extend([q_str, q_str, q_str])
+
+    sql = f"""
+        SELECT
+            d.reason as ioc_value,
+            d.item as ioc_type,
+            COUNT(d.id) as occurrence_count,
+            COUNT(DISTINCT s.id) as document_count,
+            MAX(s.scanned_at) as last_seen,
+            MIN(s.scanned_at) as first_seen,
+            MAX(d.severity) as highest_severity,
+            MAX(d.category) as primary_category,
+            MAX(CASE 
+                WHEN d.action IN ('Removed', 'REMOVED') THEN 'Removed'
+                WHEN d.action IN ('Flagged', 'FLAGGED') THEN 'Flagged'
+                WHEN d.action IN ('Preserved', 'PRESERVED') THEN 'Preserved'
+                WHEN d.action IN ('Observed', 'OBSERVED') THEN 'Observed'
+                ELSE d.action 
+            END) as decision,
+            COALESCE(r.reputation_status, 'UNKNOWN') as reputation_status,
+            COALESCE(r.reputation_score, 0) as reputation_score
+        FROM detections d
+        JOIN scans s ON d.scan_id = s.id
+        LEFT JOIN ioc_reputation r ON d.reason = r.ioc_value
+        {base_where}
+        GROUP BY d.reason, d.item
+        ORDER BY occurrence_count DESC, document_count DESC
+    """
+    rows = db.execute(sql, params).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_ioc_trends_timeline(db, user_id: int, days: int = 30) -> list[dict[str, Any]]:
+    """
+    Computes daily timeline breakdown of scan volume, extracted threat indicators, and high-risk scans.
+    """
+    sql = """
+        SELECT
+            DATE(s.scanned_at) as scan_date,
+            COUNT(DISTINCT s.id) as scan_count,
+            COUNT(d.id) as threat_count,
+            COUNT(DISTINCT CASE WHEN s.risk_level IN ('HIGH', 'CRITICAL') THEN s.id END) as high_risk_scans
+        FROM scans s
+        LEFT JOIN detections d ON d.scan_id = s.id
+        WHERE s.user_id = ? AND s.scanned_at >= DATE('now', '-' || ? || ' days')
+        GROUP BY DATE(s.scanned_at)
+        ORDER BY scan_date ASC
+    """
+    rows = db.execute(sql, (user_id, days)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_ioc_detail(db, user_id: int, ioc_value: str) -> Optional[dict[str, Any]]:
+    """
+    Fetches full SOC relationship detail for a specific IOC indicator across all associated scans.
+    """
+    rep = db.execute(
+        "SELECT * FROM ioc_reputation WHERE ioc_value = ?", (ioc_value,)
+    ).fetchone()
+
+    detections = db.execute(
+        """
+        SELECT
+            d.*,
+            s.original_filename,
+            s.sanitized_filename,
+            s.detected_type,
+            s.detected_subtype,
+            s.scanned_at,
+            s.risk_level,
+            s.total_score
+        FROM detections d
+        JOIN scans s ON d.scan_id = s.id
+        WHERE d.reason = ? AND s.user_id = ?
+        ORDER BY s.scanned_at DESC
+        """,
+        (ioc_value, user_id),
+    ).fetchall()
+
+    if not detections:
+        return None
+
+    det_list = [dict(r) for r in detections]
+    scan_ids = list({d["scan_id"] for d in det_list})
+
+    # Co-occurring IOCs in the same scan sessions
+    co_occurring = []
+    if scan_ids:
+        placeholders = ",".join("?" * len(scan_ids))
+        co_rows = db.execute(
+            f"""
+            SELECT
+                d.reason as ioc_value,
+                d.item as ioc_type,
+                COUNT(DISTINCT d.scan_id) as co_occurrence_count
+            FROM detections d
+            WHERE d.scan_id IN ({placeholders}) AND d.reason != ?
+            GROUP BY d.reason, d.item
+            ORDER BY co_occurrence_count DESC
+            LIMIT 15
+            """,
+            (*scan_ids, ioc_value),
+        ).fetchall()
+        co_occurring = [dict(c) for c in co_rows]
+
+    first_det = det_list[0]
+    return {
+        "ioc_value": ioc_value,
+        "ioc_type": first_det["item"],
+        "category": first_det["category"],
+        "severity": first_det["severity"],
+        "reputation_status": rep["reputation_status"] if rep else "UNKNOWN",
+        "reputation_score": rep["reputation_score"] if rep else 0,
+        "last_checked_at": rep["last_checked_at"] if rep else None,
+        "occurrence_count": len(det_list),
+        "document_count": len(scan_ids),
+        "detections": det_list,
+        "co_occurring_iocs": co_occurring,
+    }
+
+
+def update_ioc_reputation(
+    db, ioc_value: str, ioc_type: str, status: str, score: int = 0, notes: Optional[str] = None
+) -> None:
+    """
+    Inserts or updates the reputation record for an indicator.
+    """
+    db.execute(
+        """
+        INSERT INTO ioc_reputation (ioc_value, ioc_type, reputation_status, reputation_score, last_checked_at, notes_json)
+        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+        ON CONFLICT(ioc_value) DO UPDATE SET
+            reputation_status = excluded.reputation_status,
+            reputation_score = excluded.reputation_score,
+            last_checked_at = CURRENT_TIMESTAMP,
+            notes_json = excluded.notes_json
+        """,
+        (ioc_value, ioc_type, status, score, notes),
+    )
+    db.commit()
+

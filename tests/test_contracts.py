@@ -4,27 +4,27 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ooxml_engine.cdr_engine import OOXMLCDREngine
-from ooxml_engine.engine import Engine
-from ooxml_engine.entities import NodeId, PackageGraph, Relationship, TargetMode
-from ooxml_engine.threats.enums import (
+from core_engine.ooxml.cdr_engine import OOXMLCDREngine
+from core_engine.core.engine import Engine
+from core_engine.core.entities import NodeId, PackageGraph, Relationship, TargetMode
+from core_engine.core.threats.enums import (
     ConditionOperator,
     GraphNodeType,
     ThreatCategory,
     ThreatSeverity,
 )
-from ooxml_engine.threats.threat_definition import ThreatCondition, ThreatDefinition
-from ooxml_engine.threats.threat_loader import ThreatLoader
-from ooxml_engine.threats.threat_matcher_factory import ThreatMatcherFactory
-from ooxml_engine.threats.threat_matchers import DeclarativeThreatMatcher, ThreatMatch
-from ooxml_engine.transformation.execution_plan import (
+from core_engine.core.threats.threat_definition import ThreatCondition, ThreatDefinition
+from core_engine.core.threats.threat_loader import ThreatLoader
+from core_engine.core.threats.threat_matcher_factory import ThreatMatcherFactory
+from core_engine.core.threats.threat_matchers import DeclarativeThreatMatcher, ThreatMatch
+from core_engine.core.transformation.execution_plan import (
     ExecutionPlanBuilder,
     OperationType,
     PlanOperation,
 )
 
 
-DATABASE_DIR = Path(__file__).resolve().parents[1] / "ooxml_engine" / "threats" / "database"
+DATABASE_DIR = Path(__file__).resolve().parents[1] / "core_engine" / "ooxml" / "threats" / "database"
 
 RELATIONSHIP_DEFINITION_COUNT = 5
 CONTENT_TYPE_DEFINITION_COUNT = 5

@@ -132,7 +132,12 @@
 
 /* ---------------- Tables ---------------- */
 
-.data-table-wrap { overflow-x: auto; }
+.data-table-wrap, .table-container {
+  overflow-x: auto;
+  max-width: 100%;
+  width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
 
 .data-table { width: 100%; font-size: var(--fs-sm); }
 

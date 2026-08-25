@@ -25,20 +25,20 @@ from db import (
     get_user_scans,
     init_db,
 )
-from ooxml_engine.cdr_engine import OOXMLCDREngine, OOXMLScanReport
-from ooxml_engine.entities import NodeId, PackageGraph, Relationship, TargetMode
-from ooxml_engine.threats.enums import (
+from core_engine.ooxml.cdr_engine import OOXMLCDREngine, OOXMLScanReport
+from core_engine.core.entities import NodeId, PackageGraph, Relationship, TargetMode
+from core_engine.core.threats.enums import (
     ConditionOperator,
     GraphNodeType,
     ThreatCategory,
     ThreatSeverity,
 )
-from ooxml_engine.threats.threat_definition import ThreatCondition, ThreatDefinition
-from ooxml_engine.threats.threat_matchers import ThreatMatch
-from ooxml_engine.threats.threat_matcher_factory import ThreatMatcherFactory
+from core_engine.core.threats.threat_definition import ThreatCondition, ThreatDefinition
+from core_engine.core.threats.threat_matchers import ThreatMatch
+from core_engine.core.threats.threat_matcher_factory import ThreatMatcherFactory
 
-from ooxml_engine.engine import Engine
-from ooxml_engine.transformation.execution_plan import ExecutionPlanBuilder, OperationType, PlanOperation
+from core_engine.core.engine import Engine
+from core_engine.core.transformation.execution_plan import ExecutionPlanBuilder, OperationType, PlanOperation
 from scan_coordinator import ScanCoordinator
 
 

@@ -1,26 +1,35 @@
 """
 ScanCoordinator — application-layer orchestration between Flask and sanitizers.
 
-This module sits strictly BETWEEN the presentation layer (Flask) and the
-sanitization layer (sanitizer.py). It owns workflow sequencing only:
+This module owns workflow sequencing, state persistence, stage timing, structured
+audit logging, and fail-safe lifecycle guarantees:
 
-    verify → classify → deduplicate → dispatch → persist → result
-
-Supports user-isolated scanning and workspace tracking.
+    VERIFICATION → CLASSIFICATION → CATEGORY_GUARD → HASHING_DEDUPLICATION → SANITIZATION → SIGNING_VERIFICATION
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import time
+import traceback
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
-from db import get_db, record_scan_signature
+from db import (
+    create_initial_scan,
+    get_db,
+    record_scan_signature,
+    record_stage_end,
+    record_stage_start,
+    update_scan_lifecycle,
+)
+from security import verify_safe_path
 from signer import signer
-from workspace import get_user_sanitized_dir
+from structured_logger import log_audit_event
+from workspace import get_base_dir, get_user_sanitized_dir
 
 from sanitizer import (
     CDRReport,
@@ -31,10 +40,8 @@ from sanitizer import (
     extract_iocs_from_bytes,
     risk,
     sanitize_pdf,
-    sanitize_ppt_ooxml,
     sanitize_ppt_ooxml_with_report,
 )
-
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +80,8 @@ class ScanResult:
 
 class ScanCoordinator:
     """
-    Application service that coordinates a single uploaded-file scan for a specific user.
+    Application service coordinating document scan lifecycles, structured logging,
+    security verification, stage metrics, and audit persistence.
     """
 
     def scan(
@@ -82,83 +90,227 @@ class ScanCoordinator:
         expected_category: str,
         user_id: int = 1,
         original_filename: str | None = None,
+        ip_address: str | None = None,
     ) -> ScanResult:
         """
-        Run the full scan workflow for one on-disk upload belonging to user_id.
+        Run the full persistent scan lifecycle for an upload belonging to user_id.
+        Guarantees that a scan record is created immediately and updated safely,
+        even if an unexpected exception occurs.
         """
+        scan_start_time = time.perf_counter()
         input_path = str(input_path)
         orig_name = original_filename or Path(input_path).name
 
-        # Step 1 — confirm the upload landed on disk before any further work.
-        if not self._file_exists(input_path):
-            message = f"Upload path does not exist: {input_path}"
-            logger.warning(message)
-            return ScanResult(success=False, input_path=input_path, error_message=message)
+        db = get_db()
+        scan_id: int | None = None
 
-        # Step 2 — magic-byte classification.
-        detected = detect_file_type(input_path)
-        detected_category = detected["category"]
-        detected_subtype = detected["subtype"]
-
-        logger.info(
-            "Classified upload path=%s user_id=%s category=%s subtype=%s",
-            input_path,
-            user_id,
-            detected_category,
-            detected_subtype,
-        )
-
-        # Step 3 — route/category guard; discard spoofed uploads immediately.
-        if detected_category != expected_category:
-            message = (
-                f"Category mismatch for '{orig_name}': "
-                f"route expected '{expected_category}', "
-                f"detect_file_type() reported '{detected_category}' "
-                f"(subtype={detected_subtype!r}). Upload discarded."
-            )
-            logger.warning(message)
-            self._delete_uploaded_file(input_path)
-            return ScanResult(
-                success=False,
-                input_path=input_path,
-                file_category=detected_category,
-                error_message=message,
-            )
-
-        # Step 4 — content hash for deduplication and forensic correlation.
+        # Stage 0: Instant persistent scan creation (CREATED state)
         try:
-            sha256 = compute_sha256(input_path)
-        except OSError as exc:
-            message = f"Unable to hash upload '{input_path}': {exc}"
+            scan_id = create_initial_scan(
+                db=db,
+                user_id=user_id,
+                original_filename=orig_name,
+                input_path=input_path,
+            )
+            db.commit()
+
+            log_audit_event(
+                stage="INITIALIZATION",
+                operation="CREATE_SCAN_RECORD",
+                scan_id=scan_id,
+                user_id=user_id,
+                severity="INFO",
+                status="SUCCESS",
+                metadata={"original_filename": orig_name, "input_path": input_path, "expected_category": expected_category},
+                ip_address=ip_address,
+                db=db,
+            )
+        except Exception as exc:
+            db.rollback()
+            db.close()
+            message = f"Failed to initialize scan record for '{orig_name}': {exc}"
             logger.exception(message)
             return ScanResult(success=False, input_path=input_path, error_message=message)
 
-        # Step 5 — skip re-processing when this exact payload was scanned before BY THIS USER.
-        duplicate = self._find_existing_scan(sha256, user_id=user_id)
-        if duplicate is not None:
-            logger.info(
-                "Duplicate upload sha256=%s user_id=%s — returning existing scan id=%s",
-                sha256,
-                user_id,
-                duplicate["id"],
-            )
-            return self._build_result_from_scan_row(duplicate)
+        try:
+            # Stage 1: Verification & Path Security Guard
+            st_id = record_stage_start(db, scan_id, "VERIFICATION")
+            db.commit()
+            t0 = time.perf_counter()
 
-        # Steps 6–10 — category-specific dispatch and persistence.
-        if expected_category == "PDF":
-            return self._scan_pdf(input_path, sha256, detected, user_id=user_id, original_filename=orig_name)
-        if expected_category == "OOXML":
-            return self._scan_ooxml(input_path, sha256, detected, user_id=user_id, original_filename=orig_name)
+            if not self._file_exists(input_path):
+                msg = f"Upload path does not exist: {input_path}"
+                dur = int((time.perf_counter() - t0) * 1000)
+                record_stage_end(db, st_id, status="FAILED", error_message=msg, duration_ms=dur)
+                update_scan_lifecycle(db, scan_id, status="FAILED", current_stage="VERIFICATION", error_message=msg, duration_ms=dur)
+                db.commit()
+                log_audit_event("VERIFICATION", "FILE_EXISTS_CHECK", scan_id=scan_id, user_id=user_id, execution_time_ms=dur, severity="ERROR", status="FAILED", exception_details=msg, ip_address=ip_address, db=db)
+                return ScanResult(success=False, scan_id=scan_id, input_path=input_path, error_message=msg)
 
-        message = f"Unsupported expected_category: {expected_category!r}"
-        logger.error(message)
-        return ScanResult(
-            success=False,
-            input_path=input_path,
-            sha256=sha256,
-            file_category=detected_category,
-            error_message=message,
-        )
+            try:
+                import tempfile
+                allowed_roots = [get_base_dir(), Path(tempfile.gettempdir())]
+                is_safe = False
+                for root in allowed_roots:
+                    try:
+                        verify_safe_path(input_path, root)
+                        is_safe = True
+                        break
+                    except ValueError:
+                        pass
+                if not is_safe:
+                    raise ValueError(f"Path traversal detected: '{input_path}' resolves outside allowed workspace or system temp directories.")
+
+                # File size check
+                from security import validate_file_size, inspect_zip_archive, ZipSecurityError
+                valid_sz, actual_sz = validate_file_size(input_path)
+                if not valid_sz:
+                    raise ValueError(f"File size limit exceeded or empty file: {actual_sz} bytes")
+
+                # Zip bomb and container integrity checks
+                if expected_category == "OOXML":
+                    inspect_zip_archive(input_path)
+                elif expected_category == "OLE":
+                    from security import inspect_ole_archive
+                    inspect_ole_archive(input_path)
+
+            except (ValueError, ZipSecurityError) as val_err:
+                msg = str(val_err)
+                dur = int((time.perf_counter() - t0) * 1000)
+                record_stage_end(db, st_id, status="FAILED", error_message=msg, duration_ms=dur)
+                update_scan_lifecycle(db, scan_id, status="FAILED", current_stage="VERIFICATION", error_message=msg, duration_ms=dur)
+                db.commit()
+                log_audit_event("VERIFICATION", "PATH_SECURITY_CHECK", scan_id=scan_id, user_id=user_id, execution_time_ms=dur, severity="CRITICAL", status="FAILED", exception_details=msg, ip_address=ip_address, db=db)
+                self._delete_uploaded_file(input_path)
+                return ScanResult(success=False, scan_id=scan_id, input_path=input_path, error_message=msg)
+
+            dur_ver = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_ver)
+            db.commit()
+            log_audit_event("VERIFICATION", "VERIFICATION_COMPLETE", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_ver, status="SUCCESS", ip_address=ip_address, db=db)
+
+            # Stage 2: Magic-Byte Classification
+            st_id = record_stage_start(db, scan_id, "CLASSIFICATION")
+            db.commit()
+            t0 = time.perf_counter()
+
+            detected = detect_file_type(input_path)
+            detected_category = detected["category"]
+            dur_class = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_class)
+            db.commit()
+            log_audit_event("CLASSIFICATION", "MAGIC_BYTE_CLASSIFIED", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_class, status="SUCCESS", metadata={"detected_category": detected_category, "detected_subtype": detected.get("subtype")}, ip_address=ip_address, db=db)
+
+            # Stage 3: Type Validation
+            st_id = record_stage_start(db, scan_id, "TYPE_VALIDATION")
+            db.commit()
+            t0 = time.perf_counter()
+
+            if expected_category and detected_category != expected_category:
+                msg = f"File content '{detected_category}' does not match expected category '{expected_category}'"
+                dur = int((time.perf_counter() - t0) * 1000)
+                record_stage_end(db, st_id, status="FAILED", error_message=msg, duration_ms=dur)
+                update_scan_lifecycle(db, scan_id, status="FAILED", current_stage="TYPE_VALIDATION", error_message=msg, duration_ms=dur)
+                db.commit()
+                log_audit_event("TYPE_VALIDATION", "TYPE_MISMATCH", scan_id=scan_id, user_id=user_id, execution_time_ms=dur, severity="CRITICAL", status="FAILED", exception_details=msg, metadata={"expected": expected_category, "detected": detected_category}, ip_address=ip_address, db=db)
+                self._delete_uploaded_file(input_path)
+                return ScanResult(success=False, scan_id=scan_id, input_path=input_path, file_category=detected_category, error_message=msg)
+
+            dur_tv = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_tv)
+            db.commit()
+            log_audit_event("TYPE_VALIDATION", "TYPE_VALIDATION_PASSED", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_tv, status="SUCCESS", ip_address=ip_address, db=db)
+
+            # Stage 4: Deduplication & Hash Lookup
+            st_id = record_stage_start(db, scan_id, "HASH_DEDUPLICATION")
+            db.commit()
+            t0 = time.perf_counter()
+
+            sha256 = compute_sha256(input_path)
+            detected_subtype = detected.get("subtype")
+
+            duplicate = self._find_existing_completed_scan(db, sha256, user_id=user_id)
+            if duplicate is not None and duplicate["id"] != scan_id:
+                dur_dedup = int((time.perf_counter() - t0) * 1000)
+                record_stage_end(db, st_id, status="COMPLETED", metadata={"duplicate_scan_id": duplicate["id"]}, duration_ms=dur_dedup)
+
+                # Link current scan_id to duplicate result
+                out_path = duplicate["output_path"]
+                update_scan_lifecycle(
+                    db,
+                    scan_id=scan_id,
+                    status="COMPLETED",
+                    current_stage="COMPLETED",
+                    total_score=duplicate["total_score"],
+                    risk_level=duplicate["risk_level"],
+                    output_path=out_path,
+                    sanitized_filename=duplicate["sanitized_filename"],
+                    sha256=sha256,
+                    detected_type=detected_category,
+                    detected_subtype=detected_subtype,
+                    duration_ms=int((time.perf_counter() - scan_start_time) * 1000),
+                )
+                db.commit()
+                log_audit_event("HASH_DEDUPLICATION", "DEDUPLICATION_MATCH", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_dedup, status="SUCCESS", metadata={"duplicate_scan_id": duplicate["id"]}, ip_address=ip_address, db=db)
+
+                return self._build_result_from_scan_row(db, scan_row=duplicate, active_scan_id=scan_id)
+
+            dur_hash = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_hash)
+            db.commit()
+
+            # Stage 5: Category-specific Sanitization
+            st_id = record_stage_start(db, scan_id, "SANITIZATION")
+            db.commit()
+            t0 = time.perf_counter()
+
+            if expected_category == "PDF":
+                result = self._scan_pdf(db, scan_id, input_path, sha256, detected, user_id=user_id, original_filename=orig_name, ip_address=ip_address)
+            elif expected_category == "OOXML":
+                result = self._scan_ooxml(db, scan_id, input_path, sha256, detected, user_id=user_id, original_filename=orig_name, ip_address=ip_address)
+            elif expected_category == "OLE":
+                result = self._scan_ole(db, scan_id, input_path, sha256, detected, user_id=user_id, original_filename=orig_name, ip_address=ip_address)
+            else:
+                msg = f"Unsupported expected_category: {expected_category!r}"
+                dur = int((time.perf_counter() - t0) * 1000)
+                record_stage_end(db, st_id, status="FAILED", error_message=msg, duration_ms=dur)
+                update_scan_lifecycle(db, scan_id, status="FAILED", current_stage="SANITIZATION", error_message=msg, duration_ms=dur)
+                db.commit()
+                return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected_category, error_message=msg)
+
+            dur_san = int((time.perf_counter() - t0) * 1000)
+            if result.success:
+                record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_san)
+                tot_dur = int((time.perf_counter() - scan_start_time) * 1000)
+                update_scan_lifecycle(db, scan_id, status="COMPLETED", current_stage="COMPLETED", duration_ms=tot_dur)
+                db.commit()
+                log_audit_event("SCAN_LIFECYCLE", "SCAN_COMPLETED", scan_id=scan_id, user_id=user_id, execution_time_ms=tot_dur, status="SUCCESS", metadata={"risk_level": result.risk_level, "sha256": result.sha256}, ip_address=ip_address, db=db)
+            else:
+                record_stage_end(db, st_id, status="FAILED", error_message=result.error_message, duration_ms=dur_san)
+                tot_dur = int((time.perf_counter() - scan_start_time) * 1000)
+                update_scan_lifecycle(db, scan_id, status="FAILED", current_stage="SANITIZATION", error_message=result.error_message, duration_ms=tot_dur)
+                db.commit()
+                log_audit_event("SCAN_LIFECYCLE", "SCAN_FAILED", scan_id=scan_id, user_id=user_id, execution_time_ms=tot_dur, severity="ERROR", status="FAILED", exception_details=result.error_message, ip_address=ip_address, db=db)
+
+            return result
+
+        except Exception as exc:
+            tot_dur = int((time.perf_counter() - scan_start_time) * 1000)
+            err_msg = str(exc)
+            tb_str = traceback.format_exc()
+
+            if scan_id:
+                try:
+                    update_scan_lifecycle(db, scan_id, status="FAILED", current_stage="FAILED", error_message=err_msg, duration_ms=tot_dur)
+                    db.commit()
+                    log_audit_event("SCAN_LIFECYCLE", "UNHANDLED_EXCEPTION", scan_id=scan_id, user_id=user_id, execution_time_ms=tot_dur, severity="ERROR", status="FAILED", exception_details=tb_str, ip_address=ip_address, db=db)
+                except Exception as log_err:
+                    logger.warning("Failed to record error state for scan_id=%s: %s", scan_id, log_err)
+
+            logger.exception("Unexpected exception in scan coordinator for '%s': %s", orig_name, exc)
+            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, error_message=err_msg)
+        finally:
+            db.close()
 
     # ------------------------------------------------------------------
     # Category workflows
@@ -166,11 +318,14 @@ class ScanCoordinator:
 
     def _scan_pdf(
         self,
+        db,
+        scan_id: int,
         input_path: str,
         sha256: str,
         detected: dict,
         user_id: int = 1,
         original_filename: str | None = None,
+        ip_address: str | None = None,
     ) -> ScanResult:
         """PDF workflow."""
         try:
@@ -178,58 +333,29 @@ class ScanCoordinator:
                 input_pdf=input_path,
                 user_id=user_id,
                 original_filename=original_filename,
+                existing_scan_id=scan_id,
             )
         except Exception as exc:
-            message = f"PDF sanitization failed for '{input_path}': {exc}"
-            logger.exception(message)
-            return ScanResult(
-                success=False,
-                input_path=input_path,
-                sha256=sha256,
-                file_category=detected["category"],
-                error_message=message,
-            )
+            msg = f"PDF sanitization failed for '{input_path}': {exc}"
+            logger.exception(msg)
+            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
 
-        if output_path is None:
-            existing = self._find_existing_scan(sha256, user_id=user_id)
-            if existing is not None:
-                return self._build_result_from_scan_row(existing)
-            message = (
-                f"PDF sanitizer returned no output for '{input_path}' "
-                f"and no existing scan was found for user_id={user_id} sha256={sha256}."
-            )
-            logger.error(message)
-            return ScanResult(
-                success=False,
-                input_path=input_path,
-                sha256=sha256,
-                file_category=detected["category"],
-                error_message=message,
-            )
+        if output_path is None or not os.path.isfile(output_path):
+            msg = f"PDF sanitizer returned no output file for '{input_path}'."
+            logger.error(msg)
+            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
 
-        scan_row = self._find_existing_scan(sha256, user_id=user_id)
-        if scan_row is None:
-            message = (
-                f"PDF sanitization succeeded but no scan record exists "
-                f"for sha256={sha256} user_id={user_id}."
-            )
-            logger.error(message)
-            return ScanResult(
-                success=False,
-                input_path=input_path,
-                output_path=output_path,
-                sha256=sha256,
-                file_category=detected["category"],
-                error_message=message,
-            )
+        # Signing & Verification stage
+        st_id = record_stage_start(db, scan_id, "SIGNING_VERIFICATION")
+        db.commit()
+        t0 = time.perf_counter()
 
         try:
-            db = get_db()
             out_sha256 = compute_sha256(output_path)
             sig_res = signer.sign_hash(out_sha256)
             record_scan_signature(
                 db,
-                scan_id=scan_row["id"],
+                scan_id=scan_id,
                 sha256=out_sha256,
                 signature_b64=sig_res["signature_b64"],
                 algorithm=sig_res["algorithm"],
@@ -238,27 +364,30 @@ class ScanCoordinator:
                 signed_at=sig_res.get("signed_at"),
             )
             db.commit()
+            dur_sig = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_sig)
+            db.commit()
+            log_audit_event("SIGNING_VERIFICATION", "RECORD_SIGNATURE", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_sig, status="SUCCESS", metadata={"algorithm": sig_res["algorithm"], "key_id": sig_res["key_id"]}, ip_address=ip_address, db=db)
         except Exception as exc:
-            logger.warning("Failed to record signature for PDF scan_id=%s: %s", scan_row["id"], exc)
-        finally:
-            db.close()
+            dur_sig = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="FAILED", error_message=str(exc), duration_ms=dur_sig)
+            db.commit()
+            logger.warning("Failed to record signature for PDF scan_id=%s: %s", scan_id, exc)
 
-        logger.info(
-            "PDF scan completed scan_id=%s user_id=%s output_path=%s",
-            scan_row["id"],
-            user_id,
-            output_path,
-        )
-        return self._build_result_from_scan_row(scan_row, output_path=output_path)
+        scan_row = self._find_scan_by_id(db, scan_id)
+        return self._build_result_from_scan_row(db, scan_row=scan_row, output_path=output_path)
 
 
     def _scan_ooxml(
         self,
+        db,
+        scan_id: int,
         input_path: str,
         sha256: str,
         detected: dict,
         user_id: int = 1,
         original_filename: str | None = None,
+        ip_address: str | None = None,
     ) -> ScanResult:
         """OOXML workflow."""
         orig_name = original_filename or Path(input_path).name
@@ -269,29 +398,15 @@ class ScanCoordinator:
             ooxml_report = sanitize_ppt_ooxml_with_report(input_path=input_path, output_path=output_path, user_id=user_id)
             output_path = ooxml_report.output_path
         except Exception as exc:
-            message = f"OOXML sanitization failed for '{input_path}': {exc}"
-            logger.exception(message)
-            return ScanResult(
-                success=False,
-                input_path=input_path,
-                sha256=sha256,
-                file_category=detected["category"],
-                error_message=message,
-            )
+            msg = f"OOXML sanitization failed for '{input_path}': {exc}"
+            logger.exception(msg)
+            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
 
         if not output_path or not os.path.isfile(output_path):
-            message = f"OOXML sanitizer did not produce an output file for '{input_path}'."
-            logger.error(message)
-            return ScanResult(
-                success=False,
-                input_path=input_path,
-                sha256=sha256,
-                file_category=detected["category"],
-                error_message=message,
-            )
+            msg = f"OOXML sanitizer did not produce an output file for '{input_path}'."
+            logger.error(msg)
+            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
 
-        db = get_db()
-        scan_id = None
         total_score = 0
         risk_level = "PENDING"
         try:
@@ -304,45 +419,115 @@ class ScanCoordinator:
                 ooxml_report=ooxml_report,
                 user_id=user_id,
                 original_filename=orig_name,
+                existing_scan_id=scan_id,
             )
             db.commit()
         except Exception as exc:
             db.rollback()
             self._delete_output_file(output_path)
-            message = f"Failed to persist OOXML scan for '{input_path}': {exc}"
-            logger.exception(message)
-            return ScanResult(
-                success=False,
+            msg = f"Failed to persist OOXML scan for '{input_path}': {exc}"
+            logger.exception(msg)
+            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, output_path=output_path, sha256=sha256, file_category=detected["category"], error_message=msg)
+
+        # Signing & Verification stage
+        st_id = record_stage_start(db, scan_id, "SIGNING_VERIFICATION")
+        db.commit()
+        t0 = time.perf_counter()
+
+        try:
+            out_sha256 = compute_sha256(output_path)
+            sig_res = signer.sign_hash(out_sha256)
+            record_scan_signature(
+                db,
+                scan_id=scan_id,
+                sha256=out_sha256,
+                signature_b64=sig_res["signature_b64"],
+                algorithm=sig_res["algorithm"],
+                key_id=sig_res["key_id"],
+                status=sig_res["status"],
+                signed_at=sig_res.get("signed_at"),
+            )
+            db.commit()
+            dur_sig = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_sig)
+            db.commit()
+            log_audit_event("SIGNING_VERIFICATION", "RECORD_SIGNATURE", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_sig, status="SUCCESS", metadata={"algorithm": sig_res["algorithm"], "key_id": sig_res["key_id"]}, ip_address=ip_address, db=db)
+        except Exception as exc:
+            dur_sig = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="FAILED", error_message=str(exc), duration_ms=dur_sig)
+            db.commit()
+            logger.warning("Failed to record signature for OOXML scan_id=%s: %s", scan_id, exc)
+
+        scan_row = self._find_scan_by_id(db, scan_id)
+        return self._build_result_from_scan_row(db, scan_row=scan_row, output_path=output_path)
+
+    def _scan_ole(
+        self,
+        db,
+        scan_id: int,
+        input_path: str,
+        sha256: str,
+        detected: dict,
+        user_id: int = 1,
+        original_filename: str | None = None,
+        ip_address: str | None = None,
+    ) -> ScanResult:
+        """OLE2 Compound Binary (.ppt, .doc, .xls) workflow."""
+        orig_name = original_filename or Path(input_path).name
+        sanitized_dir = get_user_sanitized_dir(user_id)
+        output_path = str(sanitized_dir / f"{uuid.uuid4()}_{Path(orig_name).stem}_SANITIZED{Path(orig_name).suffix}")
+
+        try:
+            from ole_sanitizer import sanitize_ole
+            sanitized_path, threats = sanitize_ole(
                 input_path=input_path,
                 output_path=output_path,
-                sha256=sha256,
-                file_category=detected["category"],
-                error_message=message,
+                user_id=user_id,
+                original_filename=orig_name,
+                existing_scan_id=scan_id,
+                db=db,
             )
-        finally:
-            db.close()
+        except Exception as exc:
+            msg = f"OLE2 sanitization failed for '{input_path}': {exc}"
+            logger.exception(msg)
+            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
 
-        scan_row = self._find_scan_by_id(scan_id)
-        if scan_row is None:
-            message = f"OOXML scan committed but scan id={scan_id} is not readable."
-            logger.error(message)
-            return ScanResult(
-                success=False,
-                input_path=input_path,
-                output_path=output_path,
-                sha256=sha256,
-                file_category=detected["category"],
-                error_message=message,
+        if not sanitized_path or not os.path.isfile(sanitized_path):
+            msg = f"OLE2 sanitizer did not produce an output file for '{input_path}'."
+            logger.error(msg)
+            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
+
+        # Signing & Verification stage
+        st_id = record_stage_start(db, scan_id, "SIGNING_VERIFICATION")
+        db.commit()
+        t0 = time.perf_counter()
+
+        try:
+            out_sha256 = compute_sha256(sanitized_path)
+            sig_res = signer.sign_hash(out_sha256)
+            record_scan_signature(
+                db,
+                scan_id=scan_id,
+                sha256=out_sha256,
+                signature_b64=sig_res["signature_b64"],
+                algorithm=sig_res["algorithm"],
+                key_id=sig_res["key_id"],
+                status=sig_res["status"],
+                signed_at=sig_res.get("signed_at"),
             )
+            db.commit()
+            dur_sig = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_sig)
+            db.commit()
+            log_audit_event("SIGNING_VERIFICATION", "RECORD_SIGNATURE", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_sig, status="SUCCESS", metadata={"algorithm": sig_res["algorithm"], "key_id": sig_res["key_id"]}, ip_address=ip_address, db=db)
+        except Exception as exc:
+            dur_sig = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="FAILED", error_message=str(exc), duration_ms=dur_sig)
+            db.commit()
+            logger.warning("Failed to record signature for OLE scan_id=%s: %s", scan_id, exc)
 
-        logger.info(
-            "OOXML scan completed scan_id=%s user_id=%s output_path=%s risk_level=%s",
-            scan_id,
-            user_id,
-            output_path,
-            risk_level,
-        )
-        return self._build_result_from_scan_row(scan_row, output_path=output_path)
+        scan_row = self._find_scan_by_id(db, scan_id)
+        return self._build_result_from_scan_row(db, scan_row=scan_row, output_path=sanitized_path)
 
     # ------------------------------------------------------------------
     # Persistence helpers (OOXML path)
@@ -358,32 +543,45 @@ class ScanCoordinator:
         ooxml_report=None,
         user_id: int = 1,
         original_filename: str | None = None,
+        existing_scan_id: int | None = None,
     ) -> tuple[int, int, str]:
-        """Insert scan + detection rows for an OOXML upload."""
+        """Insert/Update scan + detection rows for an OOXML upload."""
         input_file = Path(input_path)
         output_file = Path(output_path)
         orig_name = original_filename or input_file.name
 
-        cursor = db.execute(
-            """
-            INSERT INTO scans
-            (user_id, original_filename, sanitized_filename, input_path,
-             output_path, total_score, sha256, risk_level,
-             detected_type, detected_subtype)
-            VALUES (?, ?, ?, ?, ?, 0, ?, 'PENDING', ?, ?)
-            """,
-            (
-                user_id,
-                orig_name,
-                output_file.name,
-                input_path,
-                output_path,
-                sha256,
-                detected["category"],
-                detected["subtype"],
-            ),
-        )
-        scan_id = cursor.lastrowid
+        if existing_scan_id is not None:
+            scan_id = existing_scan_id
+            db.execute(
+                """
+                UPDATE scans
+                SET sanitized_filename=?, output_path=?, sha256=?, detected_type=?, detected_subtype=?
+                WHERE id=?
+                """,
+                (output_file.name, output_path, sha256, detected["category"], detected["subtype"], scan_id),
+            )
+        else:
+            cursor = db.execute(
+                """
+                INSERT INTO scans
+                (user_id, original_filename, sanitized_filename, input_path,
+                 output_path, total_score, sha256, risk_level,
+                 detected_type, detected_subtype)
+                VALUES (?, ?, ?, ?, ?, 0, ?, 'PENDING', ?, ?)
+                """,
+                (
+                    user_id,
+                    orig_name,
+                    output_file.name,
+                    input_path,
+                    output_path,
+                    sha256,
+                    detected["category"],
+                    detected["subtype"],
+                ),
+            )
+            scan_id = cursor.lastrowid
+
         report = CDRReport(scan_id, db)
 
         score_by_severity = {
@@ -394,6 +592,7 @@ class ScanCoordinator:
             "INFO": 10,
         }
         recorded_matches = set()
+        detection_rows = []
 
         if ooxml_report and hasattr(ooxml_report, "plan") and ooxml_report.plan:
             for op in ooxml_report.plan.operations:
@@ -449,39 +648,42 @@ class ScanCoordinator:
 
                     explanation = match.explanation or match.definition.description or op.explanation
 
-                    db.execute(
-                        """
-                        INSERT INTO detections
-                        (scan_id, item, location, reason, score, action, group_id, category, severity, threat_id)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            scan_id,
-                            item_name,
-                            op.target_node,
-                            explanation,
-                            score_val,
-                            action_taken,
-                            report.group_id,
-                            category_val,
-                            severity_val,
-                            def_id,
-                        ),
-                    )
+                    detection_rows.append((
+                        scan_id,
+                        item_name,
+                        op.target_node,
+                        explanation,
+                        score_val,
+                        action_taken,
+                        report.group_id,
+                        category_val,
+                        severity_val,
+                        def_id,
+                    ))
                     report.total_score += score_val
 
-        raw_bytes = input_file.read_bytes()
-        urls, ips = extract_iocs_from_bytes(raw_bytes)
+        if detection_rows:
+            db.executemany(
+                """
+                INSERT INTO detections
+                (scan_id, item, location, reason, score, action, group_id, category, severity, threat_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                detection_rows,
+            )
+
+        from sanitizer import extract_iocs_from_ooxml_zip
+        urls, ips = extract_iocs_from_ooxml_zip(input_path)
         domains = extract_domains(urls)
 
-        for url in urls:
-            report.found("External URL", "OOXML Binary", defang_url(url))
+        for url in list(urls)[:50]:
+            report.observe_ioc("External URL", "OOXML Relationship", defang_url(url))
 
-        for ip in ips:
-            report.found("External IP", "OOXML Binary", ip)
+        for ip in list(ips)[:50]:
+            report.observe_ioc("External IP", "OOXML Relationship", ip)
 
-        for domain in domains:
-            report.found("Domain", "OOXML Binary", domain)
+        for domain in list(domains)[:50]:
+            report.observe_ioc("Domain", "OOXML Relationship", domain)
 
         final_risk = risk(report.total_score)
 
@@ -494,67 +696,58 @@ class ScanCoordinator:
             (report.total_score, final_risk, scan_id),
         )
 
-        try:
-            out_sha256 = compute_sha256(output_path)
-            sig_res = signer.sign_hash(out_sha256)
-            record_scan_signature(
-                db,
-                scan_id=scan_id,
-                sha256=out_sha256,
-                signature_b64=sig_res["signature_b64"],
-                algorithm=sig_res["algorithm"],
-                key_id=sig_res["key_id"],
-                status=sig_res["status"],
-                signed_at=sig_res.get("signed_at"),
-            )
-        except Exception as exc:
-            logger.warning("Failed to record signature for OOXML scan_id=%s: %s", scan_id, exc)
+        if ooxml_report and hasattr(ooxml_report, "plan") and ooxml_report.plan:
+            try:
+                from core_engine.core.transformation.provenance import ProvenanceExporter
+                from core_engine.core.transformation.translator import ThreatIntelligenceTranslator
+                
+                prov_json = ProvenanceExporter.export(ooxml_report.plan, input_file.name, str(scan_id))
+                yara_rules = ThreatIntelligenceTranslator.generate_yara(ooxml_report.plan, str(input_file))
+                
+                db.execute(
+                    """
+                    UPDATE scans
+                    SET provenance_json=?, yara_rules=?
+                    WHERE id=?
+                    """,
+                    (prov_json, yara_rules if yara_rules else None, scan_id),
+                )
+            except Exception as e:
+                import logging
+                logging.error(f"Failed to generate provenance or YARA: {e}")
 
         return scan_id, report.total_score, final_risk
-
 
 
     # ------------------------------------------------------------------
     # Database read helpers
     # ------------------------------------------------------------------
 
-    def _find_existing_scan(self, sha256: str, user_id: int = 1):
-        """Return the scans row for *sha256* owned by user_id, or None."""
-        db = get_db()
-        try:
-            return db.execute(
-                "SELECT * FROM scans WHERE sha256=? AND user_id=? ORDER BY id DESC LIMIT 1",
-                (sha256, user_id),
-            ).fetchone()
-        finally:
-            db.close()
+    def _find_existing_completed_scan(self, db, sha256: str, user_id: int = 1):
+        """Return the completed scans row for *sha256* owned by user_id, or None."""
+        return db.execute(
+            "SELECT * FROM scans WHERE sha256=? AND user_id=? AND status='COMPLETED' ORDER BY id DESC LIMIT 1",
+            (sha256, user_id),
+        ).fetchone()
 
-    def _find_scan_by_id(self, scan_id: int):
+    def _find_scan_by_id(self, db, scan_id: int):
         """Fetch a single scan row by primary key."""
-        db = get_db()
-        try:
-            return db.execute(
-                "SELECT * FROM scans WHERE id=?",
-                (scan_id,),
-            ).fetchone()
-        finally:
-            db.close()
+        return db.execute(
+            "SELECT * FROM scans WHERE id=?",
+            (scan_id,),
+        ).fetchone()
 
-    def _fetch_detections(self, scan_id: int) -> tuple[DetectionRecord, ...]:
-        """Load all detection evidence rows for a completed scan."""
-        db = get_db()
-        try:
-            rows = db.execute(
-                """
-                SELECT item, location, reason, score, action
-                FROM detections
-                WHERE scan_id=?
-                ORDER BY id
-                """,
-                (scan_id,),
-            ).fetchall()
-        finally:
-            db.close()
+    def _fetch_detections(self, db, scan_id: int) -> tuple[DetectionRecord, ...]:
+        """Load all detection evidence rows for a scan."""
+        rows = db.execute(
+            """
+            SELECT item, location, reason, score, action
+            FROM detections
+            WHERE scan_id=?
+            ORDER BY id
+            """,
+            (scan_id,),
+        ).fetchall()
 
         return tuple(
             DetectionRecord(
@@ -569,16 +762,19 @@ class ScanCoordinator:
 
     def _build_result_from_scan_row(
         self,
+        db,
         scan_row,
         output_path: str | None = None,
+        active_scan_id: int | None = None,
     ) -> ScanResult:
-        """Construct a success ScanResult from an existing scans table row."""
+        """Construct a success ScanResult from a scan table row."""
         resolved_output = output_path or scan_row["output_path"]
-        detections = self._fetch_detections(scan_row["id"])
+        resolved_scan_id = active_scan_id or scan_row["id"]
+        detections = self._fetch_detections(db, scan_row["id"])
 
         return ScanResult(
             success=True,
-            scan_id=scan_row["id"],
+            scan_id=resolved_scan_id,
             input_path=scan_row["input_path"],
             output_path=resolved_output,
             sha256=scan_row["sha256"],

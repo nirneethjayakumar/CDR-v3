@@ -1,101 +1,251 @@
 {% extends "base.html" %}
-{% block title %}IOC Intelligence · CDR Platform{% endblock %}
-{% block breadcrumb_current %}IOC Intelligence{% endblock %}
+{% block title %}Threat Intelligence &amp; SOC Analytics &middot; CDR Platform{% endblock %}
+{% block breadcrumb_current %}Threat Analytics Dashboard{% endblock %}
 
 {% block content %}
-
 <div class="page-header">
   <div>
-    <h1>IOC Intelligence</h1>
-    <div class="subtitle">Indicators of compromise extracted from sanitized documents.</div>
+    <h1>SOC Threat Intelligence &amp; Analytics</h1>
+    <div class="subtitle">Aggregated Indicators of Compromise (IOC), threat distribution metrics, and relationship intelligence</div>
+  </div>
+  <div class="page-actions">
+    <a class="btn btn-ghost" href="{{ url_for('export_csv') }}">&#8681; Export CSV</a>
   </div>
 </div>
 
-<div class="stat-grid" style="margin-bottom: var(--sp-6);">
+<!-- ============ KPI Summary Grid ============ -->
+<div class="stat-grid" style="grid-template-columns: repeat(5, 1fr); margin-bottom: var(--sp-6);">
+  <div class="stat-tile">
+    <div class="stat-label">Total Unique IOCs</div>
+    <div class="stat-value accent">{{ summary.total_unique_iocs or 0 }}</div>
+  </div>
   <div class="stat-tile">
     <div class="stat-label">Unique Domains</div>
-    <div class="stat-value">{{ domains|length }}</div>
+    <div class="stat-value">{{ summary.unique_domains or 0 }}</div>
   </div>
   <div class="stat-tile">
-    <div class="stat-label">Unique IP Addresses</div>
-    <div class="stat-value">{{ ips|length }}</div>
+    <div class="stat-label">Unique IPs</div>
+    <div class="stat-value">{{ summary.unique_ips or 0 }}</div>
   </div>
   <div class="stat-tile">
-    <div class="stat-label">Total Indicator Hits</div>
-    <div class="stat-value accent">{{ (domains.values()|sum) + (ips.values()|sum) }}</div>
+    <div class="stat-label">Threat Categories</div>
+    <div class="stat-value">{{ summary.threat_categories_count or 0 }}</div>
+  </div>
+  <div class="stat-tile">
+    <div class="stat-label">Malicious Scans</div>
+    <div class="stat-value" style="color: var(--status-high);">{{ summary.malicious_doc_count or 0 }}</div>
   </div>
 </div>
 
-<div class="upload-grid" style="grid-template-columns: 1fr 1fr;">
+<!-- ============ Interactive Filter Bar ============ -->
+<div class="card" style="margin-bottom: var(--sp-6);">
+  <div class="card-body" style="padding: var(--sp-4);">
+    <form method="GET" action="{{ url_for('ioc_dashboard') }}" style="display: flex; gap: var(--sp-3); flex-wrap: wrap; align-items: center;">
+      <div style="flex: 1; min-width: 200px;">
+        <input type="text" name="q" value="{{ filters.q or '' }}" class="input" placeholder="Search indicator, domain, or filename&hellip;">
+      </div>
+      <div style="width: 140px;">
+        <select name="ioc_type" class="select">
+          <option value="">All IOC Types</option>
+          <option value="Domain" {% if filters.ioc_type == 'Domain' %}selected{% endif %}>Domain</option>
+          <option value="External IP" {% if filters.ioc_type == 'External IP' %}selected{% endif %}>External IP</option>
+          <option value="URI" {% if filters.ioc_type == 'URI' %}selected{% endif %}>URI / URL</option>
+          <option value="OpenAction" {% if filters.ioc_type == 'OpenAction' %}selected{% endif %}>OpenAction</option>
+          <option value="Executable" {% if filters.ioc_type == 'Executable' %}selected{% endif %}>Executable</option>
+        </select>
+      </div>
+      <div style="width: 130px;">
+        <select name="severity" class="select">
+          <option value="">All Severities</option>
+          <option value="CRITICAL" {% if filters.severity == 'CRITICAL' %}selected{% endif %}>Critical</option>
+          <option value="HIGH" {% if filters.severity == 'HIGH' %}selected{% endif %}>High</option>
+          <option value="MEDIUM" {% if filters.severity == 'MEDIUM' %}selected{% endif %}>Medium</option>
+          <option value="LOW" {% if filters.severity == 'LOW' %}selected{% endif %}>Low</option>
+        </select>
+      </div>
+      <div style="width: 130px;">
+        <select name="doc_type" class="select">
+          <option value="">All Formats</option>
+          <option value="PDF" {% if filters.doc_type == 'PDF' %}selected{% endif %}>PDF</option>
+          <option value="DOCX" {% if filters.doc_type == 'DOCX' %}selected{% endif %}>DOCX</option>
+          <option value="PPTX" {% if filters.doc_type == 'PPTX' %}selected{% endif %}>PPTX</option>
+          <option value="XLSX" {% if filters.doc_type == 'XLSX' %}selected{% endif %}>XLSX</option>
+        </select>
+      </div>
+      <div style="width: 130px;">
+        <select name="days" class="select">
+          <option value="30" {% if filters.days == '30' or not filters.days %}selected{% endif %}>Last 30 Days</option>
+          <option value="7" {% if filters.days == '7' %}selected{% endif %}>Last 7 Days</option>
+          <option value="90" {% if filters.days == '90' %}selected{% endif %}>Last 90 Days</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary" style="padding: 0 var(--sp-4);">Filter</button>
+      <a href="{{ url_for('ioc_dashboard') }}" class="btn btn-ghost" style="padding: 0 var(--sp-3);">Reset</a>
+    </form>
+  </div>
+</div>
+
+<!-- ============ Threat Analytics Charts Grid ============ -->
+<div class="upload-grid" style="grid-template-columns: 1fr 1fr; margin-bottom: var(--sp-6);">
+  
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h3>Indicator Type Distribution</h3>
+        <div class="subtitle">Extracted threat indicators grouped by indicator category</div>
+      </div>
+    </div>
+    <div class="card-body">
+      {% if cat_counts %}
+      <div style="display: flex; flex-direction: column; gap: var(--sp-4);">
+        {% for cat, count in cat_counts.items() %}
+        <div>
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-xs); margin-bottom: 6px;">
+            <span style="font-weight: 600; font-family: var(--font-mono); color: var(--text-main);">{{ cat }}</span>
+            <span class="badge badge-neutral" style="font-size: 11px;">{{ count }} indicator{% if count != 1 %}s{% endif %}</span>
+          </div>
+          <div style="height: 8px; background: rgba(255,255,255,0.06); border-radius: 6px; overflow: hidden;">
+            <div style="height: 100%; width: {{ [((count / (indicators|length or 1)) * 100)|round(1), 100]|min }}%; background: var(--color-primary); border-radius: 6px;"></div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+        <div style="color: var(--text-muted); font-size: var(--fs-sm);">No indicator type data available.</div>
+      {% endif %}
+    </div>
+  </div>
 
   <div class="card">
     <div class="card-header">
       <div>
-        <h2>Domains</h2>
-        <div class="subtitle">Sorted by frequency</div>
+        <h3>Threat Severity &amp; Reputation</h3>
+        <div class="subtitle">Severity distribution across extracted threat vectors</div>
       </div>
     </div>
-    <div class="table-toolbar">
-      <div class="search-input-wrap">
-        <span class="icon" aria-hidden="true">&#8981;</span>
-        <input type="text" class="input js-ioc-search" data-target="domain-table" placeholder="Search domains&hellip;">
+    <div class="card-body">
+      {% if sev_counts %}
+      <div style="display: flex; flex-direction: column; gap: var(--sp-4);">
+        {% for sev, count in sev_counts.items() %}
+        <div>
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-xs); margin-bottom: 6px;">
+            <span style="font-weight: 600; font-family: var(--font-mono);">
+              {% if sev == 'CRITICAL' %}<span style="color: #ef4444;">&#9679; CRITICAL</span>
+              {% elif sev == 'HIGH' %}<span style="color: #f97316;">&#9679; HIGH</span>
+              {% elif sev == 'MEDIUM' %}<span style="color: #eab308;">&#9679; MEDIUM</span>
+              {% elif sev == 'LOW' %}<span style="color: #3b82f6;">&#9679; LOW</span>
+              {% elif sev == 'INFO' %}<span style="color: #06b6d4;">&#9679; INFORMATIONAL</span>
+              {% else %}<span style="color: #8b5cf6;">&#9679; {{ sev|upper }}</span>
+              {% endif %}
+            </span>
+            <span class="badge badge-neutral" style="font-size: 11px;">{{ count }} occurrence{% if count != 1 %}s{% endif %}</span>
+          </div>
+          <div style="height: 8px; background: rgba(255,255,255,0.06); border-radius: 6px; overflow: hidden;">
+            <div style="height: 100%; width: {{ [((count / (indicators|length or 1)) * 100)|round(1), 100]|min }}%; background: {% if sev == 'CRITICAL' %}#ef4444{% elif sev == 'HIGH' %}#f97316{% elif sev == 'MEDIUM' %}#eab308{% elif sev == 'LOW' %}#3b82f6{% elif sev == 'INFO' %}#06b6d4{% else %}#8b5cf6{% endif %}; border-radius: 6px;"></div>
+          </div>
+        </div>
+        {% endfor %}
       </div>
-    </div>
-    <div class="card-body no-pad">
-      <div class="data-table-wrap">
-        <table class="data-table" id="domain-table">
-          <thead><tr><th>Domain</th><th style="text-align:right;">Hits</th></tr></thead>
-          <tbody>
-          {% for d, c in domains.most_common() %}
-            <tr>
-              <td class="cell-mono">{{ d }}</td>
-              <td style="text-align:right;"><span class="badge badge-info">{{ c }}</span></td>
-            </tr>
-          {% endfor %}
-          </tbody>
-        </table>
-        {% if not domains %}
-        <div class="table-empty">No domain indicators recorded yet.</div>
-        {% endif %}
-      </div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-header">
-      <div>
-        <h2>IP Addresses</h2>
-        <div class="subtitle">Sorted by frequency</div>
-      </div>
-    </div>
-    <div class="table-toolbar">
-      <div class="search-input-wrap">
-        <span class="icon" aria-hidden="true">&#8981;</span>
-        <input type="text" class="input js-ioc-search" data-target="ip-table" placeholder="Search IPs&hellip;">
-      </div>
-    </div>
-    <div class="card-body no-pad">
-      <div class="data-table-wrap">
-        <table class="data-table" id="ip-table">
-          <thead><tr><th>IP Address</th><th style="text-align:right;">Hits</th></tr></thead>
-          <tbody>
-          {% for ip, c in ips.most_common() %}
-            <tr>
-              <td class="cell-mono">{{ ip }}</td>
-              <td style="text-align:right;"><span class="badge badge-info">{{ c }}</span></td>
-            </tr>
-          {% endfor %}
-          </tbody>
-        </table>
-        {% if not ips %}
-        <div class="table-empty">No IP indicators recorded yet.</div>
-        {% endif %}
-      </div>
+      {% else %}
+        <div style="color: var(--text-muted); font-size: var(--fs-sm);">No severity metrics recorded.</div>
+      {% endif %}
     </div>
   </div>
 
 </div>
 
+<!-- ============ Aggregated Indicator Intelligence Table ============ -->
+<div class="card">
+  <div class="card-header" style="display: flex; align-items: center; justify-content: space-between;">
+    <div>
+      <h2>Aggregated Threat Indicators (IOC)</h2>
+      <div class="subtitle">Queryable indicators of compromise sorted by occurrence frequency &amp; document impact</div>
+    </div>
+    <div>
+      <span class="badge badge-low">{{ indicators|length }} Indicators Captured</span>
+    </div>
+  </div>
+
+  <div class="table-toolbar">
+    <div class="search-input-wrap">
+      <span class="icon" aria-hidden="true">&#8981;</span>
+      <input type="text" class="input js-ioc-search" data-target="ioc-table" placeholder="Quick search in current list&hellip;" aria-label="Search indicators table">
+    </div>
+  </div>
+
+  <div class="card-body no-pad">
+    <div class="data-table-wrap">
+      <table class="data-table js-sortable-table" id="ioc-table">
+        <thead>
+          <tr>
+            <th class="sortable" data-sort="text">Indicator <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text">Context <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text">Risk <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text">Decision <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="number">Hits <span class="sort-caret">&#9662;</span></th>
+            <th class="sortable" data-sort="text">Last Seen <span class="sort-caret">&#9662;</span></th>
+            <th style="text-align: right;">Drill-Down</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for ind in indicators %}
+          <tr>
+            <td class="cell-file">
+              <a href="{{ url_for('ioc_detail_view', ioc_val=ind.ioc_value) }}" class="cell-mono" style="font-weight: 600; color: var(--color-primary);">
+                {{ ind.ioc_value }}
+              </a>
+            </td>
+            <td>
+              <span class="badge badge-neutral" style="font-size: 11px;">{{ ind.primary_category or ind.ioc_type }}</span>
+            </td>
+            <td>
+              {% if ind.highest_severity == 'CRITICAL' or ind.highest_severity == 'Critical' %}
+                <span class="badge badge-critical">Critical</span>
+              {% elif ind.highest_severity == 'HIGH' or ind.highest_severity == 'High' %}
+                <span class="badge badge-critical" style="background: rgba(239,68,68,0.15); color: #ef4444;">High</span>
+              {% elif ind.highest_severity == 'MEDIUM' or ind.highest_severity == 'Medium' %}
+                <span class="badge badge-medium">Medium</span>
+              {% elif ind.highest_severity == 'LOW' or ind.highest_severity == 'Low' %}
+                <span class="badge badge-low">Low</span>
+              {% elif ind.highest_severity == 'Informational' or ind.highest_severity == 'INFO' %}
+                <span class="badge badge-neutral">Informational</span>
+              {% else %}
+                <span class="badge badge-neutral">Unknown</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if ind.decision == 'Removed' or ind.decision == 'REMOVED' %}
+                <span class="badge badge-critical" style="color: #ef4444;">Removed</span>
+              {% elif ind.decision == 'Flagged' or ind.decision == 'FLAGGED' %}
+                <span class="badge badge-medium">Flagged</span>
+              {% elif ind.decision == 'Preserved' or ind.decision == 'PRESERVED' %}
+                <span class="badge badge-low">Preserved</span>
+              {% elif ind.decision == 'Observed' or ind.decision == 'OBSERVED' %}
+                <span class="badge badge-neutral">Observed</span>
+              {% else %}
+                <span class="badge badge-neutral">{{ ind.decision }}</span>
+              {% endif %}
+            </td>
+            <td style="font-weight: 600;">{{ ind.occurrence_count }}</td>
+            <td class="cell-mono" style="font-size: var(--fs-xs);">{{ ind.last_seen|to_ist }}</td>
+            <td style="text-align: right;">
+              <a href="{{ url_for('ioc_detail_view', ioc_val=ind.ioc_value) }}" class="btn btn-sm btn-secondary">
+                Inspect &rarr;
+              </a>
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+
+      {% if not indicators %}
+      <div class="table-empty" style="padding: var(--sp-6); text-align: center; color: var(--text-muted);">
+        No threat indicators match the selected criteria.
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>
 {% endblock %}
 
 {% block extra_js %}

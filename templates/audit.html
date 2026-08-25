@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Audit Trail &middot; CDR Platform{% endblock %}
+{% block breadcrumb_current %}Audit Trail{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Structured Audit Trail &amp; System Logs</h1>
+    <div class="subtitle">Queryable, chronological security event trail &amp; pipeline operational metrics</div>
+  </div>
+  <div class="page-actions" style="display: flex; gap: var(--sp-3); align-items: center;">
+    {% if logs %}
+    <form action="{{ url_for('clear_audit_logs') }}" method="POST" onsubmit="return confirm('WARNING: Are you sure you want to PERMANENTLY CLEAR your audit log history? All audit trail events will be deleted.');" style="margin: 0;">
+      <button type="submit" class="btn btn-ghost" style="color: var(--status-high); border: 1px solid rgba(239, 68, 68, 0.3);">
+        Clear Audit History
+      </button>
+    </form>
+    {% endif %}
+    <a class="btn btn-ghost" href="{{ url_for('export_csv') }}">&#8681; Export CSV</a>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom: var(--sp-6);">
+  <div class="card-header" style="display:flex; align-items:center; justify-content:space-between;">
+    <div>
+      <h2>Audit Event Log</h2>
+      <div class="subtitle">Showing recent structured audit events for authenticated user workspace</div>
+    </div>
+    <div>
+      <span class="badge badge-low">{{ logs|length }} Events Captured</span>
+    </div>
+  </div>
+  <div class="card-body" style="padding: 0;">
+    {% if logs %}
+    <div class="table-container">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Timestamp</th>
+            <th>Stage</th>
+            <th>Operation</th>
+            <th>Scan ID</th>
+            <th>Severity</th>
+            <th>Status</th>
+            <th>Duration</th>
+            <th>IP Address</th>
+            <th>Metadata / Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in logs %}
+          <tr>
+            <td class="cell-mono" style="white-space: nowrap; font-size: var(--fs-xs);">{{ log.timestamp|to_ist }}</td>
+            <td class="cell-mono" style="font-weight: 600;">{{ log.stage }}</td>
+            <td style="font-weight: 500; font-size: var(--fs-sm);">{{ log.operation }}</td>
+            <td class="cell-mono">
+              {% if log.scan_id %}
+                <a href="{{ url_for('scan_detail', scan_id=log.scan_id) }}" style="color: var(--color-primary); text-decoration: none;">#{{ log.scan_id }}</a>
+              {% else %}
+                <span style="color: var(--text-muted);">&mdash;</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if log.severity == 'CRITICAL' %}
+                <span class="badge badge-critical">CRITICAL</span>
+              {% elif log.severity == 'ERROR' %}
+                <span class="badge badge-critical" style="background: rgba(239,68,68,0.15); color: #ef4444;">ERROR</span>
+              {% elif log.severity == 'WARNING' %}
+                <span class="badge badge-medium">WARNING</span>
+              {% else %}
+                <span class="badge badge-neutral">INFO</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if log.status == 'SUCCESS' %}
+                <span style="color: #22c55e; font-weight: 600; font-size: var(--fs-xs);">&#10004; SUCCESS</span>
+              {% else %}
+                <span style="color: #ef4444; font-weight: 600; font-size: var(--fs-xs);">&#10008; {{ log.status }}</span>
+              {% endif %}
+            </td>
+            <td class="cell-mono" style="font-size: var(--fs-xs);">{{ log.execution_time_ms }} ms</td>
+            <td class="cell-mono" style="font-size: var(--fs-xs);">{{ log.ip_address or '&mdash;' }}</td>
+            <td style="font-size: var(--fs-xs); font-family: var(--font-mono); max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+              {% if log.exception_details %}
+                <span style="color: #ef4444;" title="{{ log.exception_details }}">{{ log.exception_details }}</span>
+              {% elif log.metadata_json %}
+                <span title="{{ log.metadata_json }}">{{ log.metadata_json }}</span>
+              {% else %}
+                <span style="color: var(--text-muted);">&mdash;</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <div style="padding: var(--sp-6); text-align: center; color: var(--text-muted);">
+        No audit log records captured yet.
+      </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

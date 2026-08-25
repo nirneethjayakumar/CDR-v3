@@ -94,6 +94,15 @@ def create_user(db, username: str, email: str, password: str, role: str = "USER"
     if len(password) < 6:
         return None, "Password must be at least 6 characters long."
 
+    existing = db.execute(
+        "SELECT id, username, email FROM users WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE",
+        (username, email),
+    ).fetchone()
+    if existing:
+        if existing["username"].lower() == username.lower():
+            return None, f"Username '{username}' is already taken."
+        return None, f"Email address '{email}' is already registered."
+
     pwd_hash = hash_password(password)
 
     try:
@@ -123,13 +132,17 @@ def create_user(db, username: str, email: str, password: str, role: str = "USER"
 def authenticate_user(db, username_or_email: str, password: str) -> tuple[Optional[User], Optional[str]]:
     """
     Authenticate a user by username or email.
+    Case-insensitive matching for both username and email.
     Returns (User, None) on success or (None, error_message) on failure.
     """
     query_val = username_or_email.strip()
+    if not query_val or not password:
+        return None, "Invalid username/email or password."
+
     row = db.execute(
         """
         SELECT * FROM users
-        WHERE username = ? OR email = ?
+        WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE
         LIMIT 1
         """,
         (query_val, query_val.lower()),
@@ -159,8 +172,8 @@ def get_user_by_id(db, user_id: int) -> Optional[User]:
 
 
 def get_user_by_username(db, username: str) -> Optional[User]:
-    """Fetch user by unique username."""
-    row = db.execute("SELECT * FROM users WHERE username = ?", (username.strip(),)).fetchone()
+    """Fetch user by unique username (case-insensitive)."""
+    row = db.execute("SELECT * FROM users WHERE username = ? COLLATE NOCASE", (username.strip(),)).fetchone()
     return User.from_row(row)
 
 

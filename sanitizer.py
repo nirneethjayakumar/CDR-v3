@@ -19,7 +19,7 @@ from pikepdf import Pdf, Name
 
 from db import get_db
 from workspace import get_user_sanitized_dir
-from ooxml_engine.cdr_engine import OOXMLCDREngine, OOXMLScanReport
+from core_engine.ooxml.cdr_engine import OOXMLCDREngine, OOXMLScanReport
 
 
 # ================= HASH =================
@@ -51,6 +51,8 @@ def _classify_ooxml_zip(path: str | Path) -> str | None:
     Returns "DOCX", "PPTX", "XLSX", "OOXML_UNKNOWN", or None.
     """
     try:
+        from security import inspect_zip_archive
+        inspect_zip_archive(path)
         with zipfile.ZipFile(path, "r") as z:
             names = set(z.namelist())
             if "[Content_Types].xml" not in names:
@@ -64,8 +66,26 @@ def _classify_ooxml_zip(path: str | Path) -> str | None:
                 return "XLSX"
 
             return "OOXML_UNKNOWN"
-    except zipfile.BadZipFile:
+    except Exception:
         return None
+
+
+def _classify_ole(path: str | Path) -> str:
+    """Classifies OLE2 compound document into PPT, DOC, XLS, or OLE_COMPOUND."""
+    try:
+        from ole_engine import CFBReader
+        raw = Path(path).read_bytes()
+        reader = CFBReader(raw)
+        names = {entry.name for entry in reader.dir_entries if entry.name}
+        if any("PowerPoint" in n or "Current User" in n for n in names):
+            return "PPT"
+        if any("WordDocument" in n for n in names):
+            return "DOC"
+        if any("Workbook" in n or "Book" in n for n in names):
+            return "XLS"
+    except Exception:
+        pass
+    return "OLE_COMPOUND"
 
 
 def detect_file_type(path: str | Path) -> dict[str, str | None]:
@@ -79,7 +99,7 @@ def detect_file_type(path: str | Path) -> dict[str, str | None]:
         return {"category": "PDF", "subtype": "PDF"}
 
     if head.startswith(OLE_MAGIC):
-        return {"category": "OLE", "subtype": "OLE_COMPOUND"}
+        return {"category": "OLE", "subtype": _classify_ole(path)}
 
     if head.startswith(ZIP_MAGIC) or head.startswith(ZIP_EMPTY_MAGIC) or head.startswith(ZIP_SPANNED_MAGIC):
         subtype = _classify_ooxml_zip(path)
@@ -121,8 +141,18 @@ def defang_url(url: str) -> str:
 
 
 # ================= IOC EXTRACTION =================
-URL_REGEX = re.compile(rb'https?://[^\s<>()"]+')
-IP_REGEX = re.compile(rb'\b(?:\d{1,3}\.){3}\d{1,3}\b')
+URL_REGEX = re.compile(rb'https?://[a-zA-Z0-9\-\._~:/?#\[\]@!$&\'()*+,;=%]+')
+IP_REGEX = re.compile(rb'\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b')
+
+
+def _is_valid_ipv4(ip_str: str) -> bool:
+    """Validate genuine IPv4 address and exclude loopback/unspecified."""
+    import ipaddress
+    try:
+        ip = ipaddress.IPv4Address(ip_str)
+        return not (ip.is_loopback or ip.is_unspecified)
+    except Exception:
+        return False
 
 
 def extract_iocs_from_bytes(data: bytes) -> tuple[set[str], set[str]]:
@@ -130,19 +160,63 @@ def extract_iocs_from_bytes(data: bytes) -> tuple[set[str], set[str]]:
 
     for m in URL_REGEX.findall(data):
         url = m.decode(errors="ignore")
-        urls.add(url)
-        parsed = urlparse(url)
-        if parsed.hostname and IP_REGEX.match(parsed.hostname.encode()):
-            ips.add(parsed.hostname)
+        if len(url) > 8 and "." in url:
+            urls.add(url)
+            parsed = urlparse(url)
+            if parsed.hostname and _is_valid_ipv4(parsed.hostname):
+                ips.add(parsed.hostname)
 
     for m in IP_REGEX.findall(data):
-        ips.add(m.decode())
+        ip_str = m.decode()
+        if _is_valid_ipv4(ip_str):
+            ips.add(ip_str)
 
     return urls, ips
 
 
+def extract_iocs_from_ooxml_zip(path: str | Path) -> tuple[set[str], set[str]]:
+    """Extract IOCs safely from OOXML relationship and text parts instead of binary noise."""
+    urls, ips = set(), set()
+    try:
+        with zipfile.ZipFile(path, "r") as z:
+            for info in z.infolist():
+                if info.is_dir() or info.file_size > 5 * 1024 * 1024:
+                    continue
+                if info.filename.endswith(".rels") or info.filename.endswith(".xml"):
+                    try:
+                        content = z.read(info.filename)
+                        u, i = extract_iocs_from_bytes(content)
+                        urls.update(u)
+                        ips.update(i)
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    return urls, ips
+
+
 def extract_domains(urls: set[str]) -> set[str]:
-    return {urlparse(u).hostname for u in urls if urlparse(u).hostname}
+    return {urlparse(u).hostname for u in urls if urlparse(u).hostname and "." in urlparse(u).hostname}
+
+
+def classify_ioc(ioc_value: str, location: str) -> tuple[str, str, str]:
+    """Determine Context, Risk, and Decision for an IOC based on value and location."""
+    val_lower = ioc_value.lower()
+    
+    # 1. Structural / Metadata indicators
+    known_namespaces = [
+        'w3.org', 'ns.adobe.com', 'purl.org', 'aiim.org', 
+        'schemas.openxmlformats.org', 'schemas.microsoft.com', 'xml.org'
+    ]
+    if any(ns in val_lower for ns in known_namespaces):
+        return "Metadata/Structural Namespace", "Informational", "Preserved"
+    
+    # 2. Actionable external resources
+    if location not in ["PDF Binary", "OOXML Binary", "Binary Extraction", "OOXML Relationship"]:
+        return f"Actionable Resource ({location})", "Medium", "Removed"
+        
+    # 3. Default Regex Extraction
+    return "Regex Extraction", "Low", "Observed"
 
 
 # ================= REPORT =================
@@ -152,6 +226,24 @@ class CDRReport:
         self.db = db
         self.total_score = 0
         self.group_id = str(uuid.uuid4())
+
+    def observe_ioc(self, item: str, location: str, reason: str):
+        context, risk, decision = classify_ioc(str(reason), location)
+        
+        s = 0
+        if risk == "Medium":
+            s = 10
+        elif risk == "High" or risk == "Critical":
+            s = 50
+            
+        if decision not in ("Preserved", "Observed", "Informational"):
+            self.total_score += s
+
+        self.db.execute("""
+            INSERT INTO detections
+            (scan_id, item, location, reason, score, action, category, severity, group_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (self.scan_id, item, location, str(reason), s, decision, context, risk, self.group_id))
 
     def found(self, item: str, location: str, reason: str):
         s = score(item)
@@ -170,12 +262,35 @@ class CDRReport:
         """, (self.scan_id, item, location, str(reason), self.group_id))
 
 
+def _sanitize_acro_fields(fields, report: CDRReport):
+    """Recursively sanitize interactive AcroForm field dictionaries and strip embedded scripts."""
+    for field in fields:
+        if Name.AA in field:
+            report.removed("FieldAction", "AcroFormField", "Removed /AA field action")
+            del field[Name.AA]
+        if Name.A in field:
+            report.removed("FieldAction", "AcroFormField", "Removed /A field action")
+            del field[Name.A]
+        if Name.JS in field:
+            report.removed("FieldJS", "AcroFormField", "Removed /JS field script")
+            del field[Name.JS]
+        if Name.JavaScript in field:
+            report.removed("FieldJS", "AcroFormField", "Removed /JavaScript field script")
+            del field[Name.JavaScript]
+        if Name.RichText in field:
+            report.removed("RichText", "AcroFormField", "Removed /RichText field markup")
+            del field[Name.RichText]
+        if Name.Kids in field:
+            _sanitize_acro_fields(field[Name.Kids], report)
+
+
 # ================= SANITIZER =================
 def sanitize_pdf(
     input_pdf: str,
     user_id: int = 1,
     output_pdf: str | None = None,
     original_filename: str | None = None,
+    existing_scan_id: int | None = None,
 ) -> str | None:
     """
     Sanitize a PDF document and record forensic evidence to the database under user_id.
@@ -183,12 +298,13 @@ def sanitize_pdf(
     db = get_db()
 
     sha256 = compute_sha256(input_pdf)
-    existing = db.execute(
-        "SELECT output_path FROM scans WHERE user_id=? AND sha256=?",
-        (user_id, sha256),
-    ).fetchone()
-    if existing:
-        return existing["output_path"]
+    if existing_scan_id is None:
+        existing = db.execute(
+            "SELECT output_path FROM scans WHERE user_id=? AND sha256=? AND status='COMPLETED'",
+            (user_id, sha256),
+        ).fetchone()
+        if existing and existing["output_path"]:
+            return existing["output_path"]
 
     detected = detect_file_type(input_pdf)
     orig_name = original_filename or Path(input_pdf).name
@@ -199,24 +315,38 @@ def sanitize_pdf(
 
     os.makedirs(Path(output_pdf).parent, exist_ok=True)
 
-    cur = db.execute("""
-        INSERT INTO scans
-        (user_id, original_filename, sanitized_filename, input_path,
-         output_path, total_score, sha256, risk_level,
-         detected_type, detected_subtype)
-        VALUES (?, ?, ?, ?, ?, 0, ?, 'PENDING', ?, ?)
-    """, (
-        user_id,
-        orig_name,
-        Path(output_pdf).name,
-        input_pdf,
-        output_pdf,
-        sha256,
-        detected["category"],
-        detected["subtype"],
-    ))
-
-    scan_id = cur.lastrowid
+    if existing_scan_id is not None:
+        scan_id = existing_scan_id
+        db.execute("""
+            UPDATE scans
+            SET sanitized_filename=?, output_path=?, sha256=?, detected_type=?, detected_subtype=?
+            WHERE id=?
+        """, (
+            Path(output_pdf).name,
+            output_pdf,
+            sha256,
+            detected["category"],
+            detected["subtype"],
+            scan_id,
+        ))
+    else:
+        cur = db.execute("""
+            INSERT INTO scans
+            (user_id, original_filename, sanitized_filename, input_path,
+             output_path, total_score, sha256, risk_level,
+             detected_type, detected_subtype)
+            VALUES (?, ?, ?, ?, ?, 0, ?, 'PENDING', ?, ?)
+        """, (
+            user_id,
+            orig_name,
+            Path(output_pdf).name,
+            input_pdf,
+            output_pdf,
+            sha256,
+            detected["category"],
+            detected["subtype"],
+        ))
+        scan_id = cur.lastrowid
     report = CDRReport(scan_id, db)
 
     # ================= IOC SCAN =================
@@ -225,103 +355,34 @@ def sanitize_pdf(
     domains = extract_domains(urls)
 
     for url in urls:
-        report.found("External URL", "PDF Binary", defang_url(url))
+        report.observe_ioc("External URL", "PDF Binary", defang_url(url))
 
     for ip in ips:
-        report.found("External IP", "PDF Binary", ip)
+        report.observe_ioc("External IP", "PDF Binary", ip)
 
     for d in domains:
-        report.found("Domain", "PDF Binary", d)
+        report.observe_ioc("Domain", "PDF Binary", d)
 
-    # ================= HARD PDF NEUTRALIZATION =================
-    with Pdf.open(input_pdf) as pdf:
-        root = pdf.Root
+    # ================= DECLARATIVE PDF NEUTRALIZATION =================
+    from core_engine.pdf.cdr_engine import PdfCDREngine
+    engine = PdfCDREngine()
+    engine.sanitize(input_pdf, output_pdf)
 
-        if Name.OpenAction in root:
-            report.removed("OpenAction", "Catalog", "Removed")
-            del root[Name.OpenAction]
 
-        if Name.Metadata in root:
-            report.removed("Metadata", "Catalog", "Removed")
-            del root[Name.Metadata]
 
-        if Name.Outlines in root:
-            report.removed("Outlines", "Catalog", "Removed bookmarks")
-            del root[Name.Outlines]
+    try:
+        final_risk = risk(report.total_score)
 
-        if Name.Names in root:
-            names_dict = root[Name.Names]
+        db.execute("""
+            UPDATE scans
+            SET total_score=?, risk_level=?
+            WHERE id=?
+        """, (report.total_score, final_risk, scan_id))
 
-            if Name.JavaScript in names_dict:
-                report.removed("JavaScript", "Catalog", "Removed JS tree")
-                del names_dict[Name.JavaScript]
-
-            if Name.EmbeddedFiles in names_dict:
-                report.removed("EmbeddedFile", "Catalog", "Removed /Names/EmbeddedFiles tree")
-                del names_dict[Name.EmbeddedFiles]
-
-        for i, page in enumerate(pdf.pages):
-            pid = f"Page {i}"
-
-            if Name.AA in page:
-                report.removed("PageAction", pid, "Removed")
-                del page[Name.AA]
-
-            if Name.OpenAction in page:
-                report.removed("PageOpenAction", pid, "Removed")
-                del page[Name.OpenAction]
-
-            if Name.Annots in page:
-                new_annots = []
-
-                for annot in page[Name.Annots]:
-                    if Name.A in annot:
-                        report.removed("Action", pid, "Removed")
-                        del annot[Name.A]
-
-                    if Name.URI in annot:
-                        report.removed("URI", pid, "Removed direct URI")
-                        del annot[Name.URI]
-
-                    if Name.Dest in annot:
-                        report.removed("Destination", pid, "Removed")
-                        del annot[Name.Dest]
-
-                    if Name.JS in annot:
-                        report.removed("JavaScript", pid, "Removed")
-                        del annot[Name.JS]
-
-                    if Name.RichMediaContent in annot:
-                        report.removed("RichMedia", pid, "Removed")
-                        del annot[Name.RichMediaContent]
-
-                    if annot.get(Name.Subtype) == Name.Link:
-                        report.removed("Link", pid, "Dropped")
-                        continue
-
-                    if annot.get(Name.Subtype) == Name.FileAttachment:
-                        report.removed("FileAttachment", pid, "Dropped file attachment annotation")
-                        continue
-
-                    new_annots.append(annot)
-
-                if new_annots:
-                    page[Name.Annots] = new_annots
-                else:
-                    del page[Name.Annots]
-
-        pdf.save(output_pdf, linearize=True, compress_streams=True)
-
-    final_risk = risk(report.total_score)
-
-    db.execute("""
-        UPDATE scans
-        SET total_score=?, risk_level=?
-        WHERE id=?
-    """, (report.total_score, final_risk, scan_id))
-
-    db.commit()
-    return output_pdf
+        db.commit()
+        return output_pdf
+    finally:
+        db.close()
 
 
 # ================= OOXML SANITIZER =================
