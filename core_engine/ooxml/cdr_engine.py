@@ -48,7 +48,20 @@ class OOXMLCDREngine:
         self._writer = Writer()
 
         definitions = self._loader.load(database_paths)
-        registry = self._factory.create(definitions)
+        
+        # Enforce strict Default-Deny allowlist
+        import json
+        from core_engine.core.threats.threat_matchers import StrictAllowlistMatcher
+        
+        allowlist_path = _DEFAULT_DATABASE_DIR / "allowed_relationships.json"
+        extra_matchers = []
+        if allowlist_path.exists():
+            with open(allowlist_path, "r", encoding="utf-8") as f:
+                allowlist_data = json.load(f)
+                allowed_types = frozenset(allowlist_data.get("allowed_relationship_types", []))
+                extra_matchers.append(StrictAllowlistMatcher(allowed_types=allowed_types))
+
+        registry = self._factory.create(definitions, extra_matchers=extra_matchers)
         self._engine = Engine(registry, plan_builder_factory=ExecutionPlanBuilder)
 
     def sanitize(self, input_path: str, output_path: str) -> str:

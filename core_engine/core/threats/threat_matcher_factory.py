@@ -372,7 +372,7 @@ class ThreatMatcherFactory:
                 )
 
     def create(
-        self, definitions: Iterable[ThreatDefinition]
+        self, definitions: Iterable[ThreatDefinition], extra_matchers: Iterable[ThreatMatcher] = ()
     ) -> ThreatMatcherRegistry:
         """
         Convert a collection of ``ThreatDefinition`` objects into a
@@ -402,17 +402,20 @@ class ThreatMatcherFactory:
             no registry is returned.
         """
         materialized_definitions = list(definitions)
-        if not materialized_definitions:
-            raise ThreatMatcherFactoryError(
-                "ThreatMatcherFactory.create() requires at least one "
-                "ThreatDefinition; none were provided."
-            )
 
         matchers: List[ThreatMatcher] = []
         for index, definition in enumerate(materialized_definitions):
             self._validate_definition(definition, index)
             matcher = self._construct_matcher(definition, index)
             matchers.append(matcher)
+            
+        matchers.extend(extra_matchers)
+
+        if not matchers:
+            raise ThreatMatcherFactoryError(
+                "ThreatMatcherFactory.create() requires at least one "
+                "ThreatDefinition or extra matcher; none were provided."
+            )
 
         return self._build_registry(tuple(matchers))
 

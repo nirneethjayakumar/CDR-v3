@@ -21,6 +21,7 @@ __all__ = [
     "ThreatMatch",
     "ThreatMatcher",
     "DeclarativeThreatMatcher",
+    "StrictAllowlistMatcher",
 ]
 
 
@@ -182,3 +183,55 @@ class DeclarativeThreatMatcher(ThreatMatcher):
 
     def _explanation(self, graph: PackageGraph, node_id: str) -> str:
         return self.definition.description
+
+@dataclass(frozen=True)
+class StrictAllowlistMatcher(ThreatMatcher):
+    """
+    Evaluates GraphNodeType.RELATIONSHIP nodes against a strict allowlist.
+    Returns a ThreatMatch (flagging for removal) if the relationship type
+    is NOT in the allowed_types list.
+    """
+    allowed_types: FrozenSet[str]
+
+    @property
+    def applicable_node_types(self) -> FrozenSet[GraphNodeType]:
+        return frozenset({GraphNodeType.RELATIONSHIP})
+
+    def matches(self, graph: PackageGraph, node_id: str) -> Optional[ThreatMatch]:
+        if node_id not in graph.relationships:
+            return None
+            
+        relationship = graph.relationships[node_id]
+        
+        if relationship.relationship_type not in self.allowed_types:
+            # We must return a ThreatMatch to trigger removal
+            # Since we don't have a ThreatDefinition for this (it's implicit),
+            # we create a synthetic one for logging purposes.
+            from core_engine.core.threats.threat_definition import ThreatDefinition, ThreatCondition
+            from core_engine.core.threats.enums import ThreatCategory, ThreatSeverity, ConditionOperator
+            
+            dummy_condition = ThreatCondition(
+                field="relationship_type",
+                operator=ConditionOperator.EQUALS,
+                value=relationship.relationship_type
+            )
+            
+            synthetic_def = ThreatDefinition(
+                id="POLICY-ALLOWLIST-VIOLATION",
+                name="Unrecognized Relationship Type",
+                description=f"Relationship type '{relationship.relationship_type}' is not in the strict allowlist.",
+                category=ThreatCategory.BINARY, # Fallback category
+                severity=ThreatSeverity.CRITICAL,
+                node_types=frozenset({GraphNodeType.RELATIONSHIP}),
+                conditions=(dummy_condition,),
+                enabled=True
+            )
+            
+            return ThreatMatch(
+                definition=synthetic_def,
+                node_id=node_id,
+                explanation=synthetic_def.description
+            )
+            
+        return None
+

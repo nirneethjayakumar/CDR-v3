@@ -16,4 +16,4 @@ graphs/
 *_private_key.pem
 keys/*_private_key.pem
 node_modules/
-
+tests/

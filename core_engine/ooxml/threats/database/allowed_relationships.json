@@ -1,0 +1,32 @@
+{
+    "schema_version": "1.0.0",
+    "description": "Strict Allowlist (Default-Deny) for OOXML Relationships. Any relationship type not explicitly listed here will be orphaned and deleted by the Graph Engine.",
+    "allowed_relationship_types": [
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/webSettings",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer",
+        "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/printerSettings",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster",
+        "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin",
+        "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/signature",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vbaProject"
+    ]
+}
