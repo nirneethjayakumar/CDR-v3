@@ -412,7 +412,7 @@ def scan_detail(scan_id: int, scan_row=None):
 @login_required
 @user_scan_required
 def download_provenance(scan_id: int, scan_row=None):
-    if not scan_row or not scan_row.get("provenance_json"):
+    if not scan_row or not scan_row["provenance_json"]:
         flash("No provenance data available for this scan.", "error")
         return redirect(url_for("scan_detail", scan_id=scan_id))
         
@@ -427,7 +427,7 @@ def download_provenance(scan_id: int, scan_row=None):
 @login_required
 @user_scan_required
 def download_yara(scan_id: int, scan_row=None):
-    if not scan_row or not scan_row.get("yara_rules"):
+    if not scan_row or not scan_row["yara_rules"]:
         flash("No YARA rules available for this scan.", "error")
         return redirect(url_for("scan_detail", scan_id=scan_id))
         
