@@ -201,6 +201,50 @@ class Engine:
                     queue.append(dependent_id)
                     queued.add(dependent_id)
 
+            if not queue:
+                # Find nodes that have become disconnected from the package root
+                reachable = {graph.package_root_node}
+                reach_queue = deque([graph.package_root_node])
+                while reach_queue:
+                    curr = reach_queue.popleft()
+                    if curr in removed:
+                        continue
+                    for edge in graph.get_outgoing_edges(curr):
+                        if edge.to_node not in removed and edge.to_node not in reachable:
+                            reachable.add(edge.to_node)
+                            reach_queue.append(edge.to_node)
+
+                for nid in sorted(graph.node_ids()):
+                    # Content types and the package root are structurally independent or roots
+                    if nid.startswith("CT::") or nid == graph.package_root_node or nid == "PDF::ROOT":
+                        continue
+                    if nid not in reachable and nid not in removed:
+                        # Node is orphaned. Create synthetic evidence if none exists.
+                        if nid not in evidence:
+                            from core_engine.core.threats.threat_matchers import ThreatMatch
+                            from core_engine.core.threats.threat_definition import ThreatDefinition, ThreatCondition
+                            from core_engine.core.threats.enums import ThreatCategory, ThreatSeverity, GraphNodeType, ConditionOperator
+                            
+                            dummy_condition = ThreatCondition(
+                                field="id", operator=ConditionOperator.EQUALS, value=nid
+                            )
+                            
+                            synthetic_def = ThreatDefinition(
+                                id="POLICY-ORPHAN-NODE",
+                                name="Orphaned Node Cleanup",
+                                description=f"Node {nid} was disconnected from the document root.",
+                                category=ThreatCategory.BINARY,
+                                severity=ThreatSeverity.LOW,
+                                node_types=frozenset({GraphNodeType.PACKAGE_PART}),
+                                conditions=(dummy_condition,),
+                                enabled=True
+                            )
+                            match = ThreatMatch(synthetic_def, nid, synthetic_def.description)
+                            evidence[nid] = EvidenceBundle(node_id=nid, matches=(match,))
+                            
+                        queue.append(nid)
+                        queued.add(nid)
+
         remove_edges = self._dangling_edges(graph, removed)
         rewrite_metadata, preserve = self._resolve_boundary_nodes(
             graph, frozenset(removed)

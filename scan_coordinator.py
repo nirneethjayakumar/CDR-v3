@@ -167,12 +167,8 @@ class ScanCoordinator:
                 if not valid_sz:
                     raise ValueError(f"File size limit exceeded or empty file: {actual_sz} bytes")
 
-                # Zip bomb and container integrity checks
-                if expected_category == "OOXML":
-                    inspect_zip_archive(input_path)
-                elif expected_category == "OLE":
-                    from security import inspect_ole_archive
-                    inspect_ole_archive(input_path)
+                # We defer Zip bomb and container integrity checks to Stage 3,
+                # AFTER we confirm the file's true identity via Magic Bytes.
 
             except (ValueError, ZipSecurityError) as val_err:
                 msg = str(val_err)
@@ -220,6 +216,33 @@ class ScanCoordinator:
             record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_tv)
             db.commit()
             log_audit_event("TYPE_VALIDATION", "TYPE_VALIDATION_PASSED", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_tv, status="SUCCESS", ip_address=ip_address, db=db)
+            
+            # Stage 3.5: Container Integrity Guard (formerly in Stage 1)
+            st_id = record_stage_start(db, scan_id, "CONTAINER_INTEGRITY")
+            db.commit()
+            t0 = time.perf_counter()
+            
+            try:
+                if detected_category == "OOXML":
+                    from security import inspect_zip_archive
+                    inspect_zip_archive(input_path)
+                elif detected_category == "OLE":
+                    from security import inspect_ole_archive
+                    inspect_ole_archive(input_path)
+            except Exception as container_err:
+                msg = str(container_err)
+                dur = int((time.perf_counter() - t0) * 1000)
+                record_stage_end(db, st_id, status="FAILED", error_message=msg, duration_ms=dur)
+                update_scan_lifecycle(db, scan_id, status="FAILED", current_stage="CONTAINER_INTEGRITY", error_message=msg, duration_ms=dur)
+                db.commit()
+                log_audit_event("CONTAINER_INTEGRITY", "CORRUPT_OR_BOMB", scan_id=scan_id, user_id=user_id, execution_time_ms=dur, severity="CRITICAL", status="FAILED", exception_details=msg, ip_address=ip_address, db=db)
+                self._delete_uploaded_file(input_path)
+                return ScanResult(success=False, scan_id=scan_id, input_path=input_path, file_category=detected_category, error_message=msg)
+
+            dur_ci = int((time.perf_counter() - t0) * 1000)
+            record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_ci)
+            db.commit()
+
 
             # Stage 4: Deduplication & Hash Lookup
             st_id = record_stage_start(db, scan_id, "HASH_DEDUPLICATION")
