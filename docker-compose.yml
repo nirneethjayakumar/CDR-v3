@@ -8,10 +8,14 @@ services:
     environment:
       - CDR_BASE_DIR=/data
       - FLASK_DEBUG=0
+      # Optional: Supply private key for document signing (via env string or container file path)
+      # - CDR_PRIVATE_KEY_PEM=${CDR_PRIVATE_KEY_PEM}
+      # - CDR_PRIVATE_KEY_PATH=/data/keys/cdr_private_key.pem
     volumes:
       # Persists uploads, sanitized output, the SQLite DB, and
       # generated graphs across container restarts/rebuilds.
       - cdr_data:/data
+
     restart: unless-stopped
 
 volumes:
