@@ -84,6 +84,7 @@ class PackagePart:
 class RelationshipPart:
     name: str
     owning_part: str
+    is_malformed_path: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class Relationship:
     target_uri: str
     resolved_part: Optional[str] = None
     target_mode: TargetMode = TargetMode.INTERNAL
+    is_malformed_path: bool = False
 
 
 @dataclass(frozen=True)

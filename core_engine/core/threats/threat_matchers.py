@@ -129,6 +129,8 @@ class DeclarativeThreatMatcher(ThreatMatcher):
                 return relationship.resolved_part
             if field == "id":
                 return relationship.id
+            if field == "is_malformed_path":
+                return relationship.is_malformed_path
 
         if node_id in graph.content_types:
             content_type = graph.content_types[node_id]
@@ -152,6 +154,8 @@ class DeclarativeThreatMatcher(ThreatMatcher):
                 return rel_part.name
             if field == "owning_part":
                 return rel_part.owning_part
+            if field == "is_malformed_path":
+                return rel_part.is_malformed_path
 
         if node_id in graph.inline_references:
             inline_ref = graph.inline_references[node_id]

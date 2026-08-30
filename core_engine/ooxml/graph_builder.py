@@ -146,7 +146,15 @@ class Builder:
                 rel_part_id = NodeId.relationship_part(file)
                 if rel_part_id in self.graph.relationship_parts:
                     raise BuilderException(f"Duplicate RelationshipPart found: {file}")
-                self.graph.add_relationship_part(RelationshipPart(name=file, owning_part=owning_part))
+                
+                # Flag for divergent representation attacks (malformed path separator)
+                is_file_malformed = "\\" in file
+                
+                self.graph.add_relationship_part(RelationshipPart(
+                    name=file, 
+                    owning_part=owning_part,
+                    is_malformed_path=is_file_malformed
+                ))
                 self.graph.add_edge(NodeId.part(owning_part), rel_part_id, EdgeType.STRUCTURAL)
 
                 with z.open(file) as f:
@@ -170,12 +178,14 @@ class Builder:
                                 self._resolve_existing_part(owning_part, target)
                                 if target_mode == "Internal" else None
                             )
+                            is_target_malformed = "\\" in target
                             relationship = Relationship(
                                 id=relationship_id,
                                 relationship_type=rel_type,
                                 target_uri=target,
                                 resolved_part=resolved_part,
                                 target_mode=TargetMode.EXTERNAL if target_mode == "External" else TargetMode.INTERNAL,
+                                is_malformed_path=is_file_malformed or is_target_malformed
                             )
                             self.graph.add_relationship(relationship)
                             self._relationship_lookup[(owning_part, rel_id)] = relationship_id
@@ -298,7 +308,9 @@ class Builder:
         """
         Derive the owning part of a .rels file.
         """
-        path = PurePosixPath(rels_path)
+        # Normalize backslashes to handle divergent representation attacks
+        normalized_path = rels_path.replace("\\", "/")
+        path = PurePosixPath(normalized_path)
         if path.parent.name == "_rels":
             return str(path.parent.parent / path.stem)
         raise BuilderException(f"Invalid .rels path: {rels_path}")

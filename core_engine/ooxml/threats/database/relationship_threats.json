@@ -95,6 +95,25 @@
           }
         ],
         "enabled": true
+      },
+      {
+        "id": "REL-DIVERGENT-REP-001",
+        "name": "Divergent Representation Attack",
+        "description": "Detects a relationship or relationship part that uses malformed path separators (e.g. backslashes) to exploit parser differentials and evade static scanners.",
+        "category": "evasion",
+        "severity": "high",
+        "node_types": [
+          "relationship",
+          "relationship_part"
+        ],
+        "conditions": [
+          {
+            "field": "is_malformed_path",
+            "operator": "equals",
+            "value": true
+          }
+        ],
+        "enabled": true
       }
     ]
   }

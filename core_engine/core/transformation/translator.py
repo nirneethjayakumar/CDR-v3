@@ -25,7 +25,10 @@ class ThreatIntelligenceTranslator:
                 nodes_to_extract = []
                 for op in plan.operations:
                     if op.operation == OperationType.REMOVE_NODE:
-                        nodes_to_extract.append((op.target_node, [m.definition.id for m in op.threat_matches]))
+                        t = op.target_node
+                        if t.startswith("PART::"):
+                            t = t[6:]
+                        nodes_to_extract.append((t, [m.definition.id for m in op.threat_matches]))
                     elif op.operation == OperationType.REMOVE_EDGE and op.edge:
                         if op.edge.edge_type.name == "RELATIONSHIP":
                             t = op.edge.to_node
