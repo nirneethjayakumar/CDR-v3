@@ -23,7 +23,7 @@ from werkzeug.utils import secure_filename
 
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXTENSIONS = {".pdf", ".pptx", ".docx", ".xlsx", ".ppt", ".doc", ".xls"}
+ALLOWED_EXTENSIONS = {".pdf", ".pptx", ".docx", ".xlsx"}
 MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB limit per file
 
 # Zip Bomb & Archive Safeguards
@@ -164,31 +164,6 @@ def inspect_zip_archive(
         if isinstance(exc, ZipSecurityError):
             raise
         raise ZipSecurityError(f"Corrupted or malformed archive '{zip_path}': {exc}")
-
-
-def inspect_ole_archive(ole_path: str | Path) -> dict[str, Any]:
-    """
-    Inspects an OLE2 Compound Document Binary container for structural validity,
-    magic signature, and corruption safeguards before sanitization.
-    """
-    path = Path(ole_path)
-    if not path.is_file():
-        raise ZipSecurityError(f"Target OLE archive does not exist: '{ole_path}'")
-
-    raw = path.read_bytes()
-    if len(raw) < 512 or not raw.startswith(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"):
-        raise ZipSecurityError(f"File '{ole_path}' is not a valid OLE2 compound binary document.")
-
-    try:
-        from ole_engine import CFBReader
-        reader = CFBReader(raw)
-        streams = reader.list_streams()
-        return {
-            "stream_count": len(streams),
-            "total_size_bytes": len(raw),
-        }
-    except Exception as exc:
-        raise ZipSecurityError(f"Malformed or corrupted OLE2 compound document '{ole_path}': {exc}")
 
 
 # ====================================================================

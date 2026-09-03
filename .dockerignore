@@ -17,3 +17,12 @@ graphs/
 keys/*_private_key.pem
 node_modules/
 tests/
+
+# Ignore benchmark suite while it is under active development
+benchmark_runner.py
+plot_metrics.py
+benchmark_results.csv
+benchmark_plots/
+scratch/
+malware corpus/
+benign corpus/

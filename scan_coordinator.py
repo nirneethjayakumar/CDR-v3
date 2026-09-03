@@ -39,7 +39,7 @@ from sanitizer import (
     extract_domains,
     extract_iocs_from_bytes,
     risk,
-    sanitize_pdf,
+    sanitize_pdf_with_report,
     sanitize_ppt_ooxml_with_report,
 )
 
@@ -226,9 +226,6 @@ class ScanCoordinator:
                 if detected_category == "OOXML":
                     from security import inspect_zip_archive
                     inspect_zip_archive(input_path)
-                elif detected_category == "OLE":
-                    from security import inspect_ole_archive
-                    inspect_ole_archive(input_path)
             except Exception as container_err:
                 msg = str(container_err)
                 dur = int((time.perf_counter() - t0) * 1000)
@@ -291,8 +288,6 @@ class ScanCoordinator:
                 result = self._scan_pdf(db, scan_id, input_path, sha256, detected, user_id=user_id, original_filename=orig_name, ip_address=ip_address)
             elif expected_category == "OOXML":
                 result = self._scan_ooxml(db, scan_id, input_path, sha256, detected, user_id=user_id, original_filename=orig_name, ip_address=ip_address)
-            elif expected_category == "OLE":
-                result = self._scan_ole(db, scan_id, input_path, sha256, detected, user_id=user_id, original_filename=orig_name, ip_address=ip_address)
             else:
                 msg = f"Unsupported expected_category: {expected_category!r}"
                 dur = int((time.perf_counter() - t0) * 1000)
@@ -351,22 +346,45 @@ class ScanCoordinator:
         ip_address: str | None = None,
     ) -> ScanResult:
         """PDF workflow."""
+        orig_name = original_filename or Path(input_path).name
+        sanitized_dir = get_user_sanitized_dir(user_id)
+        output_path = str(sanitized_dir / f"{uuid.uuid4()}_{Path(orig_name).stem}_SANITIZED{Path(orig_name).suffix}")
+
         try:
-            output_path = sanitize_pdf(
-                input_pdf=input_path,
-                user_id=user_id,
-                original_filename=original_filename,
-                existing_scan_id=scan_id,
-            )
+            pdf_report = sanitize_pdf_with_report(input_path=input_path, output_path=output_path, user_id=user_id)
+            output_path = pdf_report.output_path
         except Exception as exc:
             msg = f"PDF sanitization failed for '{input_path}': {exc}"
             logger.exception(msg)
             return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
 
-        if output_path is None or not os.path.isfile(output_path):
-            msg = f"PDF sanitizer returned no output file for '{input_path}'."
+        if not output_path or not os.path.isfile(output_path):
+            msg = f"PDF sanitizer did not produce an output file for '{input_path}'."
             logger.error(msg)
             return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
+
+        total_score = 0
+        risk_level = "PENDING"
+        try:
+            scan_id, total_score, risk_level = self._persist_pdf_scan(
+                db=db,
+                input_path=input_path,
+                output_path=output_path,
+                sha256=sha256,
+                detected=detected,
+                pdf_report=pdf_report,
+                user_id=user_id,
+                original_filename=orig_name,
+                existing_scan_id=scan_id,
+            )
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            self._delete_output_file(output_path)
+            msg = f"Failed to persist PDF scan for '{input_path}': {exc}"
+            logger.exception(msg)
+            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, output_path=output_path, sha256=sha256, file_category=detected["category"], error_message=msg)
+
 
         # Signing & Verification stage
         st_id = record_stage_start(db, scan_id, "SIGNING_VERIFICATION")
@@ -484,73 +502,7 @@ class ScanCoordinator:
         scan_row = self._find_scan_by_id(db, scan_id)
         return self._build_result_from_scan_row(db, scan_row=scan_row, output_path=output_path)
 
-    def _scan_ole(
-        self,
-        db,
-        scan_id: int,
-        input_path: str,
-        sha256: str,
-        detected: dict,
-        user_id: int = 1,
-        original_filename: str | None = None,
-        ip_address: str | None = None,
-    ) -> ScanResult:
-        """OLE2 Compound Binary (.ppt, .doc, .xls) workflow."""
-        orig_name = original_filename or Path(input_path).name
-        sanitized_dir = get_user_sanitized_dir(user_id)
-        output_path = str(sanitized_dir / f"{uuid.uuid4()}_{Path(orig_name).stem}_SANITIZED{Path(orig_name).suffix}")
 
-        try:
-            from ole_sanitizer import sanitize_ole
-            sanitized_path, threats = sanitize_ole(
-                input_path=input_path,
-                output_path=output_path,
-                user_id=user_id,
-                original_filename=orig_name,
-                existing_scan_id=scan_id,
-                db=db,
-            )
-        except Exception as exc:
-            msg = f"OLE2 sanitization failed for '{input_path}': {exc}"
-            logger.exception(msg)
-            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
-
-        if not sanitized_path or not os.path.isfile(sanitized_path):
-            msg = f"OLE2 sanitizer did not produce an output file for '{input_path}'."
-            logger.error(msg)
-            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
-
-        # Signing & Verification stage
-        st_id = record_stage_start(db, scan_id, "SIGNING_VERIFICATION")
-        db.commit()
-        t0 = time.perf_counter()
-
-        try:
-            out_sha256 = compute_sha256(sanitized_path)
-            sig_res = signer.sign_hash(out_sha256)
-            record_scan_signature(
-                db,
-                scan_id=scan_id,
-                sha256=out_sha256,
-                signature_b64=sig_res["signature_b64"],
-                algorithm=sig_res["algorithm"],
-                key_id=sig_res["key_id"],
-                status=sig_res["status"],
-                signed_at=sig_res.get("signed_at"),
-            )
-            db.commit()
-            dur_sig = int((time.perf_counter() - t0) * 1000)
-            record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_sig)
-            db.commit()
-            log_audit_event("SIGNING_VERIFICATION", "RECORD_SIGNATURE", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_sig, status="SUCCESS", metadata={"algorithm": sig_res["algorithm"], "key_id": sig_res["key_id"]}, ip_address=ip_address, db=db)
-        except Exception as exc:
-            dur_sig = int((time.perf_counter() - t0) * 1000)
-            record_stage_end(db, st_id, status="FAILED", error_message=str(exc), duration_ms=dur_sig)
-            db.commit()
-            logger.warning("Failed to record signature for OLE scan_id=%s: %s", scan_id, exc)
-
-        scan_row = self._find_scan_by_id(db, scan_id)
-        return self._build_result_from_scan_row(db, scan_row=scan_row, output_path=sanitized_path)
 
     # ------------------------------------------------------------------
     # Persistence helpers (OOXML path)
@@ -740,6 +692,172 @@ class ScanCoordinator:
                 logging.error(f"Failed to generate provenance or YARA: {e}")
 
         return scan_id, report.total_score, final_risk
+
+    def _persist_pdf_scan(
+        self,
+        db,
+        input_path: str,
+        output_path: str,
+        sha256: str,
+        detected: dict,
+        pdf_report=None,
+        user_id: int = 1,
+        original_filename: str | None = None,
+        existing_scan_id: int | None = None,
+    ) -> tuple[int, int, str]:
+        """Insert/Update scan + detection rows for a PDF upload."""
+        input_file = Path(input_path)
+        output_file = Path(output_path)
+        orig_name = original_filename or input_file.name
+
+        if existing_scan_id is not None:
+            scan_id = existing_scan_id
+            db.execute(
+                """
+                UPDATE scans
+                SET sanitized_filename=?, output_path=?, sha256=?, detected_type=?, detected_subtype=?
+                WHERE id=?
+                """,
+                (output_file.name, output_path, sha256, detected["category"], detected["subtype"], scan_id),
+            )
+        else:
+            cursor = db.execute(
+                """
+                INSERT INTO scans
+                (user_id, original_filename, sanitized_filename, input_path,
+                 output_path, total_score, sha256, risk_level,
+                 detected_type, detected_subtype)
+                VALUES (?, ?, ?, ?, ?, 0, ?, 'PENDING', ?, ?)
+                """,
+                (
+                    user_id,
+                    orig_name,
+                    output_file.name,
+                    input_path,
+                    output_path,
+                    sha256,
+                    detected["category"],
+                    detected["subtype"],
+                ),
+            )
+            scan_id = cursor.lastrowid
+
+        report = CDRReport(scan_id, db)
+
+        score_by_severity = {
+            "CRITICAL": 90,
+            "HIGH": 70,
+            "MEDIUM": 40,
+            "LOW": 20,
+            "INFO": 10,
+        }
+        recorded_matches = set()
+        detection_rows = []
+
+        if pdf_report and hasattr(pdf_report, "plan") and pdf_report.plan:
+            for op in pdf_report.plan.operations:
+                op_name = op.operation.name if hasattr(op.operation, "name") else str(op.operation)
+                if op_name in ("REMOVE_NODE", "REMOVE_EDGE"):
+                    action_taken = "REMOVED"
+                elif op_name == "DISCONNECT_RELATIONSHIP":
+                    action_taken = "DISARMED"
+                elif op_name == "REWRITE_METADATA":
+                    action_taken = "REWRITTEN"
+                else:
+                    action_taken = "REMOVED"
+
+                for match in op.threat_matches:
+                    key = (match.definition.id, op.target_node)
+                    if key in recorded_matches:
+                        continue
+                    recorded_matches.add(key)
+
+                    category_val = (
+                        match.definition.category.value
+                        if hasattr(match.definition.category, "value")
+                        else str(match.definition.category)
+                    )
+                    severity_val = (
+                        match.definition.severity.value
+                        if hasattr(match.definition.severity, "value")
+                        else str(match.definition.severity)
+                    ).upper()
+
+                    score_val = score_by_severity.get(severity_val, 30)
+
+                    item_name = match.definition.name
+                    def_id = match.definition.id
+
+                    explanation = match.explanation or match.definition.description or op.explanation
+
+                    detection_rows.append((
+                        scan_id,
+                        item_name,
+                        op.target_node,
+                        explanation,
+                        score_val,
+                        action_taken,
+                        report.group_id,
+                        category_val,
+                        severity_val,
+                        def_id,
+                    ))
+                    report.total_score += score_val
+
+        if detection_rows:
+            db.executemany(
+                """
+                INSERT INTO detections
+                (scan_id, item, location, reason, score, action, group_id, category, severity, threat_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                detection_rows,
+            )
+
+        raw_bytes = Path(input_path).read_bytes()
+        urls, ips = extract_iocs_from_bytes(raw_bytes)
+        domains = extract_domains(urls)
+
+        for url in list(urls)[:50]:
+            report.observe_ioc("External URL", "PDF Binary", defang_url(url))
+
+        for ip in list(ips)[:50]:
+            report.observe_ioc("External IP", "PDF Binary", ip)
+
+        for domain in list(domains)[:50]:
+            report.observe_ioc("Domain", "PDF Binary", domain)
+
+        final_risk = risk(report.total_score)
+
+        db.execute(
+            """
+            UPDATE scans
+            SET total_score=?, risk_level=?
+            WHERE id=?
+            """,
+            (report.total_score, final_risk, scan_id),
+        )
+
+        if pdf_report and hasattr(pdf_report, "plan") and pdf_report.plan:
+            try:
+                from core_engine.core.transformation.provenance import ProvenanceExporter
+                
+                prov_json = ProvenanceExporter.export(pdf_report.plan, input_file.name, str(scan_id))
+                
+                db.execute(
+                    """
+                    UPDATE scans
+                    SET provenance_json=?
+                    WHERE id=?
+                    """,
+                    (prov_json, scan_id),
+                )
+            except Exception as e:
+                import logging
+                logging.error(f"Failed to generate PDF provenance: {e}")
+
+        return scan_id, report.total_score, final_risk
+
 
 
     # ------------------------------------------------------------------

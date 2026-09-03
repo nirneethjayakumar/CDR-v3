@@ -5,24 +5,39 @@ pdf/cdr_engine.py
 Orchestrator for the PDF CDR Pipeline.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 from pikepdf import Pdf
-from typing import Optional, List
+from typing import Optional, List, Tuple
 
 from core_engine.core.engine import Engine
 from core_engine.core.graph_validator import GraphValidator
 from core_engine.core.threats.threat_loader import ThreatLoader
 from core_engine.core.threats.threat_matcher_factory import ThreatMatcherRegistry, ThreatMatcherFactory
-from core_engine.core.transformation.execution_plan import ExecutionPlanBuilder
+from core_engine.core.threats.threat_matchers import ThreatMatch
+from core_engine.core.transformation.execution_plan import ExecutionPlan, ExecutionPlanBuilder
 
 from .builder import PdfGraphBuilder
 from .writer import PdfWriter
+
+@dataclass(frozen=True)
+class PdfScanReport:
+    """Outcome report containing execution plan and extracted threat evidence."""
+
+    output_path: str
+    plan: ExecutionPlan
+    threat_matches: Tuple[ThreatMatch, ...]
+
 
 
 class PdfCDREngine:
     """End-to-end PDF CDR Pipeline Orchestrator."""
 
-    def __init__(self, database_paths: Optional[List[Path]] = None):
+    def __init__(
+        self,
+        database_paths: Optional[List[Path]] = None,
+        disable_allowlist: bool = False
+    ):
         if database_paths is None:
             # Default database
             default_db = Path(__file__).parent / "threats" / "database" / "pdf_threats.json"
@@ -31,8 +46,23 @@ class PdfCDREngine:
         self._loader = ThreatLoader()
         definitions = self._loader.load(database_paths)
         
+        # Enforce strict Default-Deny allowlist for PDF actions and annotations
+        import json
+        from core_engine.core.threats.threat_matchers import StrictPdfAllowlistMatcher, StrictPdfAnnotationAllowlistMatcher
+        
+        allowlist_path = Path(__file__).parent / "threats" / "database" / "allowed_pdf_actions.json"
+        extra_matchers = []
+        if allowlist_path.exists() and not disable_allowlist:
+            with open(allowlist_path, "r", encoding="utf-8") as f:
+                allowlist_data = json.load(f)
+                allowed_actions = frozenset(allowlist_data.get("allowed_actions", []))
+                allowed_annotations = frozenset(allowlist_data.get("allowed_annotations", []))
+                
+                extra_matchers.append(StrictPdfAllowlistMatcher(allowed_actions=allowed_actions))
+                extra_matchers.append(StrictPdfAnnotationAllowlistMatcher(allowed_annotations=allowed_annotations))
+        
         factory = ThreatMatcherFactory()
-        self.registry = factory.create(definitions)
+        self.registry = factory.create(definitions, extra_matchers=extra_matchers)
         self.engine = Engine(self.registry, plan_builder_factory=ExecutionPlanBuilder)
 
     def sanitize(self, input_path: str, output_path: str):
@@ -57,8 +87,17 @@ class PdfCDREngine:
             
             # 4. Reconstruct and Enforce Grammar
             writer = PdfWriter(pdf)
-            writer.apply_plan(execution_plan)
+            writer.apply_plan(execution_plan, graph)
             writer.write(output_path)
             
-        # Returning a dummy report to maintain interface parity with OOXML
-        return type("PdfScanReport", (), {"total_score": 0, "provenance": "{}"})()
+        all_matches: list[ThreatMatch] = []
+        for op in execution_plan.operations:
+            for match in op.threat_matches:
+                if match not in all_matches:
+                    all_matches.append(match)
+                    
+        return PdfScanReport(
+            output_path=output_path,
+            plan=execution_plan,
+            threat_matches=tuple(all_matches),
+        )

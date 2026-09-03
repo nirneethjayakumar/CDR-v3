@@ -20,6 +20,7 @@ from pikepdf import Pdf, Name
 from db import get_db
 from workspace import get_user_sanitized_dir
 from core_engine.ooxml.cdr_engine import OOXMLCDREngine, OOXMLScanReport
+from core_engine.pdf.cdr_engine import PdfCDREngine, PdfScanReport
 
 
 # ================= HASH =================
@@ -284,105 +285,26 @@ def _sanitize_acro_fields(fields, report: CDRReport):
             _sanitize_acro_fields(field[Name.Kids], report)
 
 
-# ================= SANITIZER =================
-def sanitize_pdf(
-    input_pdf: str,
+# ================= PDF SANITIZER =================
+def sanitize_pdf_with_report(
+    input_path: str,
+    output_path: str | None = None,
     user_id: int = 1,
-    output_pdf: str | None = None,
-    original_filename: str | None = None,
-    existing_scan_id: int | None = None,
-) -> str | None:
+) -> PdfScanReport:
     """
-    Sanitize a PDF document and record forensic evidence to the database under user_id.
+    Sanitize a PDF document using the dependency-aware CDR engine
+    and return a PdfScanReport containing the execution plan and threat matches.
     """
-    db = get_db()
-
-    sha256 = compute_sha256(input_pdf)
-    if existing_scan_id is None:
-        existing = db.execute(
-            "SELECT output_path FROM scans WHERE user_id=? AND sha256=? AND status='COMPLETED'",
-            (user_id, sha256),
-        ).fetchone()
-        if existing and existing["output_path"]:
-            return existing["output_path"]
-
-    detected = detect_file_type(input_pdf)
-    orig_name = original_filename or Path(input_pdf).name
-
-    if output_pdf is None:
+    input_file = Path(input_path)
+    if output_path is None:
         sanitized_dir = get_user_sanitized_dir(user_id)
-        output_pdf = str(sanitized_dir / f"{uuid.uuid4()}_{Path(orig_name).stem}_SANITIZED.pdf")
+        output_path = str(sanitized_dir / f"{uuid.uuid4()}_{input_file.stem}_SANITIZED{input_file.suffix}")
 
-    os.makedirs(Path(output_pdf).parent, exist_ok=True)
+    os.makedirs(Path(output_path).parent, exist_ok=True)
 
-    if existing_scan_id is not None:
-        scan_id = existing_scan_id
-        db.execute("""
-            UPDATE scans
-            SET sanitized_filename=?, output_path=?, sha256=?, detected_type=?, detected_subtype=?
-            WHERE id=?
-        """, (
-            Path(output_pdf).name,
-            output_pdf,
-            sha256,
-            detected["category"],
-            detected["subtype"],
-            scan_id,
-        ))
-    else:
-        cur = db.execute("""
-            INSERT INTO scans
-            (user_id, original_filename, sanitized_filename, input_path,
-             output_path, total_score, sha256, risk_level,
-             detected_type, detected_subtype)
-            VALUES (?, ?, ?, ?, ?, 0, ?, 'PENDING', ?, ?)
-        """, (
-            user_id,
-            orig_name,
-            Path(output_pdf).name,
-            input_pdf,
-            output_pdf,
-            sha256,
-            detected["category"],
-            detected["subtype"],
-        ))
-        scan_id = cur.lastrowid
-    report = CDRReport(scan_id, db)
-
-    # ================= IOC SCAN =================
-    raw_bytes = Path(input_pdf).read_bytes()
-    urls, ips = extract_iocs_from_bytes(raw_bytes)
-    domains = extract_domains(urls)
-
-    for url in urls:
-        report.observe_ioc("External URL", "PDF Binary", defang_url(url))
-
-    for ip in ips:
-        report.observe_ioc("External IP", "PDF Binary", ip)
-
-    for d in domains:
-        report.observe_ioc("Domain", "PDF Binary", d)
-
-    # ================= DECLARATIVE PDF NEUTRALIZATION =================
-    from core_engine.pdf.cdr_engine import PdfCDREngine
     engine = PdfCDREngine()
-    engine.sanitize(input_pdf, output_pdf)
-
-
-
-    try:
-        final_risk = risk(report.total_score)
-
-        db.execute("""
-            UPDATE scans
-            SET total_score=?, risk_level=?
-            WHERE id=?
-        """, (report.total_score, final_risk, scan_id))
-
-        db.commit()
-        return output_pdf
-    finally:
-        db.close()
+    
+    return engine.sanitize_with_report(str(input_file), output_path)
 
 
 # ================= OOXML SANITIZER =================

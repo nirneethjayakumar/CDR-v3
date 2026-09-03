@@ -695,10 +695,7 @@ def upload_ppt():
             continue
 
         ext = Path(orig_filename).suffix.lower()
-        if ext in (".ppt", ".doc", ".xls"):
-            expected = "OLE"
-        else:
-            expected = "OOXML"
+        expected = "OOXML"
 
         result = scan_coordinator.scan(
             input_path=input_path,

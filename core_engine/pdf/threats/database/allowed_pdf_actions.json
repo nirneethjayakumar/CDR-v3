@@ -1,0 +1,32 @@
+{
+  "allowed_actions": [
+    "/GoTo",
+    "/GoToR",
+    "/GoToE",
+    "/Fit",
+    "/FitH",
+    "/FitV",
+    "/FitR",
+    "/FitB",
+    "/FitBH",
+    "/FitBV"
+  ],
+  "allowed_annotations": [
+    "/Text",
+    "/Link",
+    "/FreeText",
+    "/Line",
+    "/Square",
+    "/Circle",
+    "/Polygon",
+    "/PolyLine",
+    "/Highlight",
+    "/Underline",
+    "/Squiggly",
+    "/StrikeOut",
+    "/Stamp",
+    "/Caret",
+    "/Ink",
+    "/Popup"
+  ]
+}

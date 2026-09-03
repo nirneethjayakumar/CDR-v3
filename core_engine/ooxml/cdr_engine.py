@@ -34,7 +34,12 @@ class OOXMLCDREngine:
         # or OOXMLCDREngine().sanitize_with_report(input_path, output_path)
     """
 
-    def __init__(self, database_paths: list[Path | str] | None = None) -> None:
+    def __init__(
+        self, 
+        database_paths: list[Path | str] | None = None,
+        disable_allowlist: bool = False,
+        disable_gc: bool = False
+    ) -> None:
         if database_paths is None:
             database_paths = [
                 _DEFAULT_DATABASE_DIR / "relationship_threats.json",
@@ -55,14 +60,14 @@ class OOXMLCDREngine:
         
         allowlist_path = _DEFAULT_DATABASE_DIR / "allowed_relationships.json"
         extra_matchers = []
-        if allowlist_path.exists():
+        if allowlist_path.exists() and not disable_allowlist:
             with open(allowlist_path, "r", encoding="utf-8") as f:
                 allowlist_data = json.load(f)
                 allowed_types = frozenset(allowlist_data.get("allowed_relationship_types", []))
                 extra_matchers.append(StrictAllowlistMatcher(allowed_types=allowed_types))
 
         registry = self._factory.create(definitions, extra_matchers=extra_matchers)
-        self._engine = Engine(registry, plan_builder_factory=ExecutionPlanBuilder)
+        self._engine = Engine(registry, plan_builder_factory=ExecutionPlanBuilder, disable_gc=disable_gc)
 
     def sanitize(self, input_path: str, output_path: str) -> str:
         report = self.sanitize_with_report(input_path, output_path)

@@ -130,8 +130,10 @@ class Engine:
         plan_builder_factory: "type[ExecutionPlanBuilder] | None" = None,
         *,
         plan_builder_supplier=None,
+        **kwargs
     ) -> None:
         self._matcher_registry = matcher_registry
+        self.disable_gc = kwargs.get("disable_gc", False)
         if plan_builder_supplier is not None:
             self._plan_builder_supplier = plan_builder_supplier
         elif plan_builder_factory is not None:
@@ -201,7 +203,7 @@ class Engine:
                     queue.append(dependent_id)
                     queued.add(dependent_id)
 
-            if not queue:
+            if not queue and not self.disable_gc:
                 # Find nodes that have become disconnected from the package root
                 reachable = {graph.package_root_node}
                 reach_queue = deque([graph.package_root_node])
@@ -512,6 +514,15 @@ def _resolve_node_type(
         return GraphNodeType.CONTENT_TYPE
     if node_id in graph.inline_references:
         return GraphNodeType.INLINE_REFERENCE
+        
+    if node_id in graph.generic_nodes:
+        node_data = graph.generic_nodes[node_id]
+        if isinstance(node_data, dict) and "type" in node_data:
+            try:
+                return GraphNodeType(node_data["type"])
+            except ValueError:
+                pass
+                
     return None
 
 

@@ -60,6 +60,96 @@
           "value": "AA"
         }
       ]
+    },
+    {
+      "id": "PDF-LAUNCH-001",
+      "name": "PDF Launch Action",
+      "category": "interactive_action",
+      "severity": "high",
+      "description": "Detects malicious Launch actions that can execute shell commands or drop files.",
+      "node_types": ["pdf_action"],
+      "conditions": [
+        {
+          "field": "S",
+          "operator": "equals",
+          "value": "/Launch"
+        }
+      ]
+    },
+    {
+      "id": "PDF-EMBEDDED-FILES-001",
+      "name": "PDF Embedded Files",
+      "category": "embedded_object",
+      "severity": "high",
+      "description": "Detects embedded files within the PDF, which are often used in malware droppers.",
+      "node_types": ["pdf_dictionary"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "EmbeddedFiles"
+        }
+      ]
+    },
+    {
+      "id": "PDF-URI-PHISHING-001",
+      "name": "External Hyperlink (URI Action)",
+      "category": "external_reference",
+      "severity": "high",
+      "description": "Detects external URI links which may be used in phishing attacks.",
+      "node_types": ["pdf_action"],
+      "conditions": [
+        {
+          "field": "S",
+          "operator": "equals",
+          "value": "/URI"
+        }
+      ]
+    },
+    {
+      "id": "PDF-MALFORMED-STREAM-001",
+      "name": "Malformed PDF Stream (Exploit Vector)",
+      "category": "malformed_content",
+      "severity": "high",
+      "description": "Detects streams that fail to decompress. This is a common technique to trigger buffer overflows in PDF parsers.",
+      "node_types": ["pdf_malformed_stream"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "malformed_stream"
+        }
+      ]
+    },
+    {
+      "id": "PDF-UNKNOWN-STREAM-001",
+      "name": "Unknown Stream Type (Potential Obfuscated Payload)",
+      "category": "embedded_object",
+      "severity": "high",
+      "description": "Detects streams with an unrecognized or malicious /Type. These are often used to hide executable payloads (e.g. /EmbeddedFile).",
+      "node_types": ["pdf_unknown_stream"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "unknown_stream"
+        }
+      ]
+    },
+    {
+      "id": "PDF-MASQUERADING-EXEC-001",
+      "name": "Masquerading Executable (Polyglot Payload)",
+      "category": "binary",
+      "severity": "critical",
+      "description": "Detects streams that contain known executable magic bytes (e.g. MZ, ELF, PK) despite being labeled as another stream type. This is a severe evasion technique.",
+      "node_types": ["pdf_masquerading_executable"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "masquerading_executable"
+        }
+      ]
     }
   ]
 }

@@ -9,6 +9,7 @@ during reconstruction for elements that are not explicitly mapped in the graph.
 
 from pikepdf import Pdf, Name, Dictionary, Array
 from core_engine.core.transformation.execution_plan import ExecutionPlan, OperationType
+from core_engine.core.entities import PackageGraph
 
 class PdfWriter:
     """Consumes an ExecutionPlan to reconstruct a sanitized PDF."""
@@ -16,32 +17,40 @@ class PdfWriter:
     def __init__(self, pdf: Pdf):
         self.pdf = pdf
 
-    def apply_plan(self, plan: ExecutionPlan):
+    def apply_plan(self, plan: ExecutionPlan, graph: PackageGraph):
         """Applies REMOVE_NODE operations to the PDF object graph."""
         
         for op in plan.operations:
-            if op.operation_type == OperationType.REMOVE_NODE:
-                node = op.target_node
-                node_type = node.get("type")
-                
-                # We handle removal by deleting the key from the parent dictionary,
-                # or if it's an object, it's often easiest to just remove the reference 
-                # or rely on pikepdf's save() to drop unreferenced objects.
-                # However, for explicit keys like /JS, /XFA, we must find the parent 
-                # dictionary and delete the key.
-                
-                if node_type in (
-                    "pdf_javascript", "pdf_stream", "pdf_action", "pdf_annotation"
-                ):
-                    key = node.get("key")
-                    obj = node.get("obj")
-                    
-                    # For demonstration, if we know the parent, we'd delete the key.
-                    # Since our builder didn't explicitly store parents in the node dict,
-                    # we do a simple pass. In a robust engine, we'd track parent references
-                    # or use pikepdf traversal to prune the references.
-                    # For now, we rely on the strict stream flattener.
-                    pass
+            if op.operation == OperationType.REMOVE_NODE:
+                node = graph.generic_nodes.get(op.target_node)
+                if node:
+                    # If this is a malformed stream or an unknown stream type (obfuscated payload),
+                    # truncate it to 0 bytes to destroy the payload without corrupting the document.
+                    node_type = node.get("type")
+                    if node_type in ("pdf_malformed_stream", "pdf_unknown_stream", "pdf_masquerading_executable"):
+                        stream_obj = node.get("obj")
+                        if stream_obj is not None:
+                            try:
+                                stream_obj.write(b"")
+                            except Exception:
+                                pass
+                        continue
+                        
+                    # Standard topological deletion
+                    parent_dict = node.get("parent_dict")
+                    parent_key = node.get("parent_key")
+                    if parent_dict is not None and parent_key is not None:
+                        if parent_key in parent_dict:
+                            target = parent_dict[parent_key]
+                            if isinstance(target, Array):
+                                # If the target container is an Array (like page.Annots), 
+                                # we must rebuild the array omitting the malicious object
+                                target_obj = node.get("obj")
+                                new_arr = Array([x for x in target if x != target_obj])
+                                parent_dict[parent_key] = new_arr
+                            else:
+                                # Standard dictionary deletion
+                                del parent_dict[parent_key]
 
     def enforce_grammar_and_flatten(self):
         """
@@ -57,27 +66,13 @@ class PdfWriter:
             if Name.XFA in acro_form:
                 del acro_form[Name.XFA]
                 
-        # 2. Strict grammar enforcement on Catalog
-        if Name.OpenAction in self.pdf.Root:
-            del self.pdf.Root[Name.OpenAction]
-            
-        if Name.AA in self.pdf.Root:
-            del self.pdf.Root[Name.AA]
-            
-        # 3. Stream Flattener Policy
-        # Iterate over all pages and flatten annotations / widgets if needed
-        for page in self.pdf.pages:
-            if Name.Annots in page:
-                annots = page.Annots
-                # We can strip JavaScript from all annotations
-                for annot in annots:
-                    if Name.AA in annot:
-                        del annot[Name.AA]
-                    if Name.A in annot:
-                        # If Action is JavaScript, delete it
-                        a_dict = annot.A
-                        if isinstance(a_dict, Dictionary) and a_dict.get(Name.S) == Name.JavaScript:
-                            del annot[Name.A]
+        # 2. Scrub Document Metadata (Info Dictionary)
+        # Attackers often hide malicious URLs in metadata which triggers AV heuristics
+        if self.pdf.docinfo:
+            for key in list(self.pdf.docinfo.keys()):
+                # Keep basic standard metadata but clear the values if they contain URLs,
+                # or just delete all custom metadata. For safety, we'll just clear it all.
+                del self.pdf.docinfo[key]
 
     def write(self, output_path: str):
         """Saves the reconstructed PDF."""

@@ -113,6 +113,15 @@ class DeclarativeThreatMatcher(ThreatMatcher):
             return GraphNodeType.INLINE_REFERENCE
         if node_id == graph.package_root_node:
             return GraphNodeType.PACKAGE_ROOT
+            
+        if node_id in graph.generic_nodes:
+            node_data = graph.generic_nodes[node_id]
+            if isinstance(node_data, dict) and "type" in node_data:
+                try:
+                    return GraphNodeType(node_data["type"])
+                except ValueError:
+                    pass
+                    
         return None
 
     @staticmethod
@@ -165,6 +174,27 @@ class DeclarativeThreatMatcher(ThreatMatcher):
                 return inline_ref.source_part
             if field == "container_element":
                 return inline_ref.container_element
+
+        if node_id in graph.generic_nodes:
+            node_data = graph.generic_nodes[node_id]
+            if isinstance(node_data, dict):
+                if field in node_data:
+                    return node_data[field]
+                if "obj" in node_data:
+                    obj = node_data["obj"]
+                    # Support extracting from pikepdf Dictionary without hard dependency
+                    # (only imported/used if pikepdf is present and obj is a Dictionary)
+                    try:
+                        from pikepdf import Dictionary, Name
+                        if isinstance(obj, Dictionary):
+                            key = Name(f"/{field}") if not field.startswith("/") else Name(field)
+                            if key in obj:
+                                val = obj[key]
+                                if isinstance(val, Name):
+                                    return str(val)
+                                return str(val)
+                    except ImportError:
+                        pass
 
         return None
 
@@ -235,6 +265,135 @@ class StrictAllowlistMatcher(ThreatMatcher):
                 definition=synthetic_def,
                 node_id=node_id,
                 explanation=synthetic_def.description
+            )
+            
+        return None
+
+
+@dataclass(frozen=True)
+class StrictPdfAllowlistMatcher(ThreatMatcher):
+    """
+    Evaluates GraphNodeType.PDF_ACTION nodes against a strict allowlist.
+    Returns a ThreatMatch (flagging for removal) if the action type (/S)
+    is NOT in the allowed_actions list.
+    """
+    allowed_actions: FrozenSet[str]
+
+    @property
+    def applicable_node_types(self) -> FrozenSet[GraphNodeType]:
+        return frozenset({GraphNodeType.PDF_ACTION})
+
+    def matches(self, graph: PackageGraph, node_id: str) -> Optional[ThreatMatch]:
+        if node_id not in graph.generic_nodes:
+            return None
+            
+        node_data = graph.generic_nodes[node_id]
+        if node_data.get("type") != GraphNodeType.PDF_ACTION.value:
+            return None
+            
+        action_type = node_data.get("key")
+        
+        # In PDF_ACTION, 'key' stores the action type from the S field or similar mapping.
+        # Let's extract the actual action type robustly.
+        actual_action = None
+        if "obj" in node_data:
+            obj = node_data["obj"]
+            try:
+                from pikepdf import Dictionary, Name
+                if isinstance(obj, Dictionary) and Name.S in obj:
+                    val = obj[Name.S]
+                    if isinstance(val, Name):
+                        actual_action = str(val)
+            except ImportError:
+                pass
+                
+        # Fallback to key if extraction failed
+        if not actual_action:
+            actual_action = f"/{action_type}" if not str(action_type).startswith("/") else str(action_type)
+
+        if actual_action not in self.allowed_actions:
+            from core_engine.core.threats.threat_definition import ThreatDefinition, ThreatCondition
+            from core_engine.core.threats.enums import ThreatCategory, ThreatSeverity, ConditionOperator
+            
+            dummy_condition = ThreatCondition(
+                field="action_type",
+                operator=ConditionOperator.EQUALS,
+                value=actual_action
+            )
+            
+            definition = ThreatDefinition(
+                id=f"PDF-DENY-UNKNOWN-ACTION",
+                name=f"Unknown/Disallowed Action: {actual_action}",
+                category=ThreatCategory.INTERACTIVE_ACTION,
+                severity=ThreatSeverity.HIGH,
+                description=f"Action type {actual_action} is not in the strict allowlist and has been dropped.",
+                node_types=frozenset({GraphNodeType.PDF_ACTION}),
+                conditions=(dummy_condition,)
+            )
+            
+            return ThreatMatch(
+                definition=definition,
+                node_id=node_id,
+                explanation=f"Strict allowlist enforcement: dropped unknown action {actual_action}"
+            )
+            
+        return None
+
+
+@dataclass(frozen=True)
+class StrictPdfAnnotationAllowlistMatcher(ThreatMatcher):
+    """
+    Enforces a strict default-deny allowlist for PDF annotations.
+    Any annotation type not explicitly allowed is flagged as a threat and removed.
+    """
+    allowed_annotations: FrozenSet[str]
+
+    @property
+    def applicable_node_types(self) -> FrozenSet[GraphNodeType]:
+        return frozenset({GraphNodeType.PDF_ANNOTATION})
+
+    def matches(self, graph: PackageGraph, node_id: str) -> Optional[ThreatMatch]:
+        node_type = DeclarativeThreatMatcher._node_type(graph, node_id)
+        if node_type != GraphNodeType.PDF_ANNOTATION:
+            return None
+
+        node_data = graph.generic_nodes[node_id]
+        obj = node_data.get("obj")
+        
+        actual_subtype = "Unknown"
+        try:
+            from pikepdf import Dictionary, Name
+            if isinstance(obj, Dictionary) and Name.Subtype in obj:
+                val = obj[Name.Subtype]
+                if isinstance(val, Name):
+                    actual_subtype = str(val)
+        except ImportError:
+            pass
+
+        if actual_subtype not in self.allowed_annotations:
+            from core_engine.core.threats.threat_definition import ThreatDefinition, ThreatCondition
+            from core_engine.core.threats.enums import ThreatCategory, ThreatSeverity, ConditionOperator
+            
+            dummy_condition = ThreatCondition(
+                field="subtype",
+                operator=ConditionOperator.EQUALS,
+                value=actual_subtype
+            )
+            
+            definition = ThreatDefinition(
+                id=f"PDF-DENY-UNKNOWN-ANNOTATION",
+                name=f"Unknown/Disallowed Annotation: {actual_subtype}",
+                category=ThreatCategory.INTERACTIVE_ACTION,
+                severity=ThreatSeverity.HIGH,
+                description=f"Annotation subtype {actual_subtype} is not in the strict allowlist and has been dropped.",
+                node_types=frozenset({GraphNodeType.PDF_ANNOTATION}),
+                conditions=(dummy_condition,)
+            )
+            
+            return ThreatMatch(
+                definition=definition,
+                node_id=node_id,
+                explanation=f"Strict allowlist enforcement: dropped unknown annotation {actual_subtype}"
             )
             
         return None

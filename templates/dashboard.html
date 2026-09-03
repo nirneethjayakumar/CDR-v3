@@ -109,7 +109,7 @@
     <div class="card-header">
       <div>
         <h3>Office / OOXML</h3>
-        <div class="subtitle">PPTX, DOCX, XLSX and OLE binary documents</div>
+        <div class="subtitle">PPTX, DOCX, XLSX documents</div>
       </div>
     </div>
     <div class="card-body">
@@ -117,8 +117,8 @@
         <label class="dropzone js-dropzone" tabindex="0">
           <div class="dz-icon" aria-hidden="true">&#128196;</div>
           <div class="dz-title">Drop Office files or browse</div>
-          <div class="dz-formats">Accepts .ppt, .pptx, .docx, .xlsx and OLE documents</div>
-          <input type="file" name="files" accept=".ppt,.pptx,.docx,.xlsx" multiple required class="js-file-input">
+          <div class="dz-formats">Accepts .pptx, .docx, .xlsx documents</div>
+          <input type="file" name="files" accept=".pptx,.docx,.xlsx" multiple required class="js-file-input">
           <div class="file-pill-list js-file-list" aria-live="polite"></div>
         </label>
         <div class="progress-bar js-progress">
@@ -227,9 +227,12 @@
             <td class="cell-mono">{{ r.scanned_at|to_ist }}</td>
             <td>
               {% if r.original_filename.lower().endswith('.pdf') %}
-              <a class="btn btn-sm btn-secondary" href="{{ url_for('split_view', scan_id=r.sno) }}">Split View</a>
+              <div style="display: flex; gap: 4px;">
+                <a class="btn btn-sm btn-secondary" href="{{ url_for('split_view', scan_id=r.sno) }}">Split View</a>
+                <a class="btn btn-sm btn-secondary" href="{{ url_for('download', scan_id=r.sno) }}" download>Download</a>
+              </div>
               {% else %}
-              <a class="btn btn-sm btn-secondary" href="{{ url_for('download', scan_id=r.sno) }}">Download</a>
+              <a class="btn btn-sm btn-secondary" href="{{ url_for('download', scan_id=r.sno) }}" download>Download</a>
               {% endif %}
             </td>
             <td style="text-align: right;">

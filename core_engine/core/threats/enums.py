@@ -18,6 +18,9 @@ class GraphNodeType(Enum):
     PDF_ANNOTATION = "pdf_annotation"
     PDF_ACTION = "pdf_action"
     PDF_JAVASCRIPT = "pdf_javascript"
+    PDF_MALFORMED_STREAM = "pdf_malformed_stream"
+    PDF_UNKNOWN_STREAM = "pdf_unknown_stream"
+    PDF_MASQUERADING_EXECUTABLE = "pdf_masquerading_executable"
 
 
 class ThreatCategory(Enum):
@@ -32,6 +35,7 @@ class ThreatCategory(Enum):
     SECURITY_METADATA = "security_metadata"
     JAVASCRIPT = "javascript"
     INTERACTIVE_ACTION = "interactive_action"
+    MALFORMED_CONTENT = "malformed_content"
 
 
 class ConditionOperator(Enum):
