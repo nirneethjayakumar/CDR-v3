@@ -32,7 +32,7 @@ def get_default_db_path() -> Path:
 
 def get_db(db_path: Optional[str | Path] = None) -> sqlite3.Connection:
     """
-    Returns a SQLite connection with Row factory and Foreign Keys enabled.
+    Returns a SQLite connection with Row factory, timeout, and Foreign Keys enabled.
     """
     global DB_PATH
     if db_path:
@@ -44,9 +44,13 @@ def get_db(db_path: Optional[str | Path] = None) -> sqlite3.Connection:
         DB_PATH = path
 
     os.makedirs(path.parent, exist_ok=True)
-    conn = sqlite3.connect(path)
+    conn = sqlite3.connect(path, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    try:
+        conn.execute("PRAGMA journal_mode = WAL;")
+    except Exception:
+        pass
     return conn
 
 
