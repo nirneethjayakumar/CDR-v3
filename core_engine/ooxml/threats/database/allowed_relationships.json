@@ -27,6 +27,17 @@
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster",
         "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin",
         "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/signature",
-        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vbaProject"
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vbaProject",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/presProps",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/viewProps",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableStyles",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesMaster",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/handoutMaster",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/tags",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package"
     ]
 }

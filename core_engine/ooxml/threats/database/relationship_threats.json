@@ -53,7 +53,7 @@
             "value": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package"
           }
         ],
-        "enabled": true
+        "enabled": false
       },
       {
         "id": "REL-EXTERNAL-GENERIC-001",

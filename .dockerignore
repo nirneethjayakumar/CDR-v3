@@ -19,7 +19,7 @@ node_modules/
 tests/
 
 # Ignore benchmark suite while it is under active development
-benchmark_runner.py
+# benchmark_runner.py (Un-ignored for benchmark docker build)
 plot_metrics.py
 benchmark_results.csv
 benchmark_plots/
