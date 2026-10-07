@@ -256,6 +256,13 @@ class ScanCoordinator:
 
                 # Link current scan_id to duplicate result
                 out_path = duplicate["output_path"]
+                
+                # Copy threat detection evidence to new scan so UI renders correctly
+                db.execute(
+                    "INSERT INTO detections (scan_id, category, item, reason, severity) SELECT ?, category, item, reason, severity FROM detections WHERE scan_id = ?",
+                    (scan_id, duplicate["id"])
+                )
+                
                 update_scan_lifecycle(
                     db,
                     scan_id=scan_id,
