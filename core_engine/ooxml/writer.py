@@ -453,9 +453,73 @@ class PackageSerializer:
     """Atomically serializes an edited package in deterministic entry order."""
 
     @staticmethod
+    def _micro_sanitize_xml(data: bytes) -> bytes:
+        """Micro-sanitizes XML payloads by removing executable scripts and active attributes."""
+        try:
+            from lxml import etree
+            parser = etree.XMLParser(recover=True, resolve_entities=False)
+            root = etree.fromstring(data, parser=parser)
+            
+            modified = False
+            # 1. Strip script tags
+            for elem in root.xpath('//*[local-name()="script" or local-name()="event"]'):
+                elem.getparent().remove(elem)
+                modified = True
+                
+            # 2. Strip dangerous active attributes (e.g., onclick, onmouseover)
+            for elem in root.iter():
+                dangerous_attrs = [attr for attr in elem.attrib if attr.lower().startswith('on')]
+                for attr in dangerous_attrs:
+                    del elem.attrib[attr]
+                    modified = True
+                    
+            # 3. Defang External URLs in Relationships
+            for elem in root.xpath('//*[local-name()="Relationship"]'):
+                if elem.get('TargetMode') == 'External':
+                    target = elem.get('Target')
+                    if target and target.lower().startswith('http'):
+                        # Defang the URL to prevent exfiltration while preserving file structure
+                        defanged = target.replace('http', 'hxxp').replace('.', '[.]')
+                        elem.set('Target', defanged)
+                        modified = True
+                        
+            if modified:
+                return etree.tostring(root, xml_declaration=True, encoding='utf-8')
+        except Exception:
+            # FAIL-CLOSED: If the file claims to be XML but is so malformed it crashes the parser,
+            # it is highly likely a binary exploit attempting to evade detection. Neutralize it entirely.
+            return b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><FailClosedError>MALFORMED_XML_NEUTRALIZED_BY_CDR</FailClosedError>"
+        return data
+
+    @staticmethod
     def write(package: PackageEditor, output_path: Path) -> None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         temporary_name = ""
+        
+        # TOPOLOGICAL AWARENESS: Discover all OLE Objects via relationship mapping
+        # instead of relying on standard Microsoft folder structures.
+        ole_targets = set()
+        try:
+            from lxml import etree
+            parser = etree.XMLParser(recover=True, resolve_entities=False)
+            import os
+            for name, entry in package.entries.items():
+                if name.endswith('.rels'):
+                    try:
+                        root = etree.fromstring(entry.data, parser=parser)
+                        for rel in root.xpath('//*[local-name()="Relationship"]'):
+                            if 'oleObject' in str(rel.get('Type', '')):
+                                target = rel.get('Target')
+                                if target and not target.startswith('http'):
+                                    import urllib.parse
+                                    parsed = urllib.parse.urlparse(target)
+                                    clean_target = urllib.parse.unquote(parsed.path)
+                                    ole_targets.add(os.path.basename(clean_target))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
         try:
             with NamedTemporaryFile(delete=False, dir=output_path.parent, suffix=".zip") as temporary:
                 temporary_name = temporary.name
@@ -465,7 +529,19 @@ class PackageSerializer:
                     info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
                     info.compress_type = entry.compression
                     info.external_attr = entry.external_attr
-                    archive.writestr(info, entry.data)
+                    
+                    # Apply Micro-Sanitization to XML/VML payloads!
+                    payload_data = entry.data
+                    if name.endswith('.xml') or name.endswith('.rels') or name.endswith('.vml'):
+                        payload_data = PackageSerializer._micro_sanitize_xml(payload_data)
+                        
+                    # Apply Binary Defanging to OLE Objects (Topologically mapped, folder AND extension agnostic!)
+                    import os
+                    if os.path.basename(name) in ole_targets:
+                        # Neutralize the compiled binary by overwriting it with a safe defanged payload
+                        payload_data = b"DEFANGED_BY_CDR_BINARY_NEUTRALIZATION"
+                        
+                    archive.writestr(info, payload_data)
             os.replace(temporary_name, output_path)
         except (OSError, zipfile.BadZipFile) as error:
             if temporary_name:

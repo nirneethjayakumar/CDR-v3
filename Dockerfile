@@ -42,4 +42,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 # Workers kept low by default since matplotlib figure generation and
 # SQLite writes are not highly concurrent-safe; raise --workers only
 # after confirming db.py/scan_coordinator.py tolerate it.
-CMD ["gunicorn", "--preload", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "120", "app:app"]
+CMD ["gunicorn", "--preload", "--bind", "0.0.0.0:5000", "--workers", "2", "--timeout", "600", "app:app"]

@@ -35,7 +35,7 @@
             "value": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject"
           }
         ],
-        "enabled": true
+        "enabled": false
       },
       {
         "id": "REL-EMBEDDED-PACKAGE-001",
@@ -71,7 +71,7 @@
             "value": "External"
           }
         ],
-        "enabled": true
+        "enabled": false
       },
       {
         "id": "REL-EXTERNAL-HYPERLINK-001",

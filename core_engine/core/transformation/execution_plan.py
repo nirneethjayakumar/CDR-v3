@@ -20,6 +20,7 @@ class OperationType(Enum):
     PRESERVE_NODE = "preserve_node"
     REWRITE_METADATA = "rewrite_metadata"
     DISCONNECT_RELATIONSHIP = "disconnect_relationship"
+    REWRITE_EDGE_TARGET = "rewrite_edge_target"
 
 
 @dataclass(frozen=True)
@@ -40,10 +41,10 @@ class PlanOperation:
             raise ExecutionPlanError("Plan operations require threat-match evidence")
         if not self.explanation:
             raise ExecutionPlanError("Plan operations require an explanation")
-        if self.operation is OperationType.REMOVE_EDGE and self.edge is None:
-            raise ExecutionPlanError("REMOVE_EDGE operations require an edge")
-        if self.operation is not OperationType.REMOVE_EDGE and self.edge is not None:
-            raise ExecutionPlanError("Only REMOVE_EDGE operations may include an edge")
+        if self.operation in (OperationType.REMOVE_EDGE, OperationType.REWRITE_EDGE_TARGET) and self.edge is None:
+            raise ExecutionPlanError("Edge-modifying operations require an edge")
+        if self.operation not in (OperationType.REMOVE_EDGE, OperationType.REWRITE_EDGE_TARGET) and self.edge is not None:
+            raise ExecutionPlanError("Only edge-modifying operations may include an edge")
 
     @property
     def metadata_view(self) -> Mapping[str, str]:

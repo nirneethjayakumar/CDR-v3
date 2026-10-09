@@ -259,7 +259,7 @@ class ScanCoordinator:
                 
                 # Copy threat detection evidence to new scan so UI renders correctly
                 db.execute(
-                    "INSERT INTO detections (scan_id, category, item, reason, severity) SELECT ?, category, item, reason, severity FROM detections WHERE scan_id = ?",
+                    "INSERT INTO detections (scan_id, item, location, reason, score, action, group_id, category, severity, threat_id) SELECT ?, item, location, reason, score, action, group_id, category, severity, threat_id FROM detections WHERE scan_id = ?",
                     (scan_id, duplicate["id"])
                 )
                 

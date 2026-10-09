@@ -38,6 +38,13 @@
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors",
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments",
         "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
-        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package"
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/package",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/themeOverride",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/font",
+        "http://customschemas.google.com/relationships/presentationmetadata"
     ]
 }
