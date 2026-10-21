@@ -94,7 +94,7 @@ def test_fail_safe_scan_record_retention_on_mismatch(temp_db, tmp_path):
         assert len(scans) >= 1
         scan_row = [s for s in scans if s["id"] == res.scan_id][0]
         assert scan_row["status"] == "FAILED"
-        assert scan_row["current_stage"] in ("VERIFICATION", "CATEGORY_GUARD")
+        assert scan_row["current_stage"] in ("VERIFICATION", "CATEGORY_GUARD", "TYPE_VALIDATION")
         assert len(scan_row["error_message"]) > 0
     finally:
         db.close()

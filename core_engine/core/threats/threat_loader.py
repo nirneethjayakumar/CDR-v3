@@ -91,6 +91,11 @@ _REQUIRED_DEFINITION_KEYS = (
 #: The keys required to be present on every threat-condition entry.
 _REQUIRED_CONDITION_KEYS = ("field", "operator", "value")
 
+#: Schema versions this loader can safely parse. A database file whose
+#: ``schema_version`` is not listed here is rejected outright, forcing
+#: an explicit loader update whenever the schema evolves.
+_SUPPORTED_SCHEMA_VERSIONS = frozenset({"1.0.0", "1.0"})
+
 
 class ThreatLoaderError(Exception):
     """
@@ -234,6 +239,14 @@ class ThreatLoader:
                 f"Threat database file '{path}' has an invalid "
                 f"'schema_version': expected a non-empty string, found "
                 f"{self._type_name(document['schema_version'])}."
+            )
+
+        version = document["schema_version"].strip()
+        if version not in _SUPPORTED_SCHEMA_VERSIONS:
+            raise ThreatLoaderError(
+                f"Threat database file '{path}' declares schema_version "
+                f"'{version}', which is not supported by this loader. "
+                f"Supported versions: {sorted(_SUPPORTED_SCHEMA_VERSIONS)}."
             )
 
         if not isinstance(document["definitions"], list):

@@ -20,4 +20,5 @@ def find_large_strings(pdf_path):
     for obj in pdf.objects:
         walk_obj(obj)
         
-find_large_strings("test_payload_string.pdf")
+if __name__ == "__main__":
+    find_large_strings("test_payload_string.pdf")

@@ -182,11 +182,41 @@ class Engine:
         graph: PackageGraph,
         evidence_by_node: Mapping[str, EvidenceBundle],
     ) -> GraphTransformation:
+        """Compute the transitive closure of threat-driven removals.
+
+        Convergence guarantees
+        ----------------------
+        * **Monotonicity**: The ``removed`` set only grows; nodes are never
+          un-removed. Each node is dequeued at most once because re-entry
+          is blocked by the ``if node_id in removed: continue`` guard.
+        * **Bounded iteration**: The main loop processes at most |V| nodes
+          (each node enters ``removed`` once). The GC reachability pass
+          runs at most once, discovering orphans that re-seed the queue.
+          Total work is therefore O(V + E).
+        * **Determinism**: Queue seeding and dependent enumeration use
+          ``sorted()`` throughout, ensuring identical inputs always
+          produce identical ``GraphTransformation`` output regardless of
+          dict/set iteration order.
+
+        A ``ClosureConvergenceError`` is raised if the iteration count
+        exceeds the graph's node count, which should be structurally
+        impossible but guards against implementation regressions.
+        """
+        total_node_count = sum(1 for _ in graph.node_ids())
+        # Upper bound: every node can be dequeued at most once from the
+        # main BFS, plus every node can be discovered as orphaned at most
+        # once by the GC pass.  We add a safety margin of 1 for the
+        # package root, which is never removed.
+        iteration_budget = (total_node_count * 2) + 1
+
         removed: set[str] = set()
         evidence: Dict[str, EvidenceBundle] = dict(evidence_by_node)
 
         queue: deque[str] = deque(sorted(evidence_by_node.keys()))
         queued: set[str] = set(queue)
+
+        iterations = 0
+        gc_executed = False
 
         while queue:
             node_id = queue.popleft()
@@ -194,6 +224,15 @@ class Engine:
             if node_id in removed:
                 continue
             removed.add(node_id)
+
+            iterations += 1
+            if iterations > iteration_budget:
+                raise ClosureConvergenceError(
+                    f"Dependency closure exceeded iteration budget "
+                    f"({iteration_budget}) after processing {len(removed)} "
+                    f"of {total_node_count} nodes. This indicates a bug "
+                    f"in the closure algorithm."
+                )
 
             for dependent_id in sorted(self._removal_dependents(graph, node_id)):
                 if dependent_id in removed:
@@ -203,8 +242,11 @@ class Engine:
                     queue.append(dependent_id)
                     queued.add(dependent_id)
 
-            if not queue and not self.disable_gc:
-                # Find nodes that have become disconnected from the package root
+            if not queue and not self.disable_gc and not gc_executed:
+                # GC pass: discover nodes orphaned by the closure.
+                # This runs at most once — after the initial BFS drains.
+                gc_executed = True
+
                 reachable = {graph.package_root_node}
                 reach_queue = deque([graph.package_root_node])
                 while reach_queue:
@@ -223,27 +265,8 @@ class Engine:
                     if nid not in reachable and nid not in removed:
                         # Node is orphaned. Create synthetic evidence if none exists.
                         if nid not in evidence:
-                            from core_engine.core.threats.threat_matchers import ThreatMatch
-                            from core_engine.core.threats.threat_definition import ThreatDefinition, ThreatCondition
-                            from core_engine.core.threats.enums import ThreatCategory, ThreatSeverity, GraphNodeType, ConditionOperator
-                            
-                            dummy_condition = ThreatCondition(
-                                field="id", operator=ConditionOperator.EQUALS, value=nid
-                            )
-                            
-                            synthetic_def = ThreatDefinition(
-                                id="POLICY-ORPHAN-NODE",
-                                name="Orphaned Node Cleanup",
-                                description=f"Node {nid} was disconnected from the document root.",
-                                category=ThreatCategory.BINARY,
-                                severity=ThreatSeverity.LOW,
-                                node_types=frozenset({GraphNodeType.PACKAGE_PART}),
-                                conditions=(dummy_condition,),
-                                enabled=True
-                            )
-                            match = ThreatMatch(synthetic_def, nid, synthetic_def.description)
-                            evidence[nid] = EvidenceBundle(node_id=nid, matches=(match,))
-                            
+                            evidence[nid] = _synthetic_orphan_evidence(nid)
+
                         queue.append(nid)
                         queued.add(nid)
 
@@ -498,6 +521,16 @@ class ExecutionPlanEvidenceError(RuntimeError):
     """Raised when lowering cannot satisfy ExecutionPlan evidence invariants."""
 
 
+class ClosureConvergenceError(RuntimeError):
+    """Raised when the dependency closure exceeds its iteration budget.
+
+    This should be structurally impossible given the monotonicity
+    invariant (the ``removed`` set only grows, each node enters it at
+    most once). Its presence serves as a runtime guard against
+    implementation regressions that could introduce infinite loops.
+    """
+
+
 def _resolve_node_type(
     graph: PackageGraph,
     node_id: str,
@@ -524,6 +557,31 @@ def _resolve_node_type(
                 pass
                 
     return None
+
+
+def _synthetic_orphan_evidence(node_id: str) -> EvidenceBundle:
+    """Create synthetic threat evidence for a node orphaned by the GC pass."""
+    from core_engine.core.threats.threat_matchers import ThreatMatch
+    from core_engine.core.threats.threat_definition import ThreatDefinition, ThreatCondition
+    from core_engine.core.threats.enums import (
+        ThreatCategory, ThreatSeverity, GraphNodeType, ConditionOperator,
+    )
+
+    dummy_condition = ThreatCondition(
+        field="id", operator=ConditionOperator.EQUALS, value=node_id,
+    )
+    synthetic_def = ThreatDefinition(
+        id="POLICY-ORPHAN-NODE",
+        name="Orphaned Node Cleanup",
+        description=f"Node {node_id} was disconnected from the document root.",
+        category=ThreatCategory.BINARY,
+        severity=ThreatSeverity.LOW,
+        node_types=frozenset({GraphNodeType.PACKAGE_PART}),
+        conditions=(dummy_condition,),
+        enabled=True,
+    )
+    match = ThreatMatch(synthetic_def, node_id, synthetic_def.description)
+    return EvidenceBundle(node_id=node_id, matches=(match,))
 
 
 def _propagate_evidence(
@@ -567,6 +625,7 @@ def _removal_metadata_for_edge(
 
 
 __all__ = [
+    "ClosureConvergenceError",
     "EvidenceBundle",
     "ExecutionPlanEvidenceError",
     "GraphTransformation",

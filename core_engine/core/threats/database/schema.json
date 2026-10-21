@@ -6,7 +6,7 @@
     "type": "object",
     "additionalProperties": false,
     "required": [
-      "threat_definitions",
+      "schema_version",
       "definitions"
     ],
     "properties": {
