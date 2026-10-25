@@ -14,10 +14,12 @@ import os
 import time
 import traceback
 import uuid
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
 
+from queue_manager import QueueManager, TaskPayload, ResultPayload
 from db import (
     create_initial_scan,
     get_db,
@@ -84,6 +86,9 @@ class ScanCoordinator:
     security verification, stage metrics, and audit persistence.
     """
 
+    def __init__(self, queue_manager: QueueManager | None = None) -> None:
+        self.queue_manager = queue_manager or QueueManager()
+
     def scan(
         self,
         input_path: str,
@@ -91,6 +96,7 @@ class ScanCoordinator:
         user_id: int = 1,
         original_filename: str | None = None,
         ip_address: str | None = None,
+        use_queue: bool = False,
     ) -> ScanResult:
         """
         Run the full persistent scan lifecycle for an upload belonging to user_id.
@@ -286,7 +292,46 @@ class ScanCoordinator:
             record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_hash)
             db.commit()
 
-            # Stage 5: Category-specific Sanitization
+            # Optional Asynchronous Queue Dispatch (RabbitMQ Worker Subsystem)
+            if (use_queue or os.environ.get("USE_RABBITMQ_WORKERS") == "1") and self.queue_manager.is_available():
+                task_id = str(uuid.uuid4())
+                sanitized_dir = get_user_sanitized_dir(user_id)
+                output_path = str(sanitized_dir / f"{task_id}_{Path(orig_name).stem}_SANITIZED{Path(orig_name).suffix}")
+                payload = TaskPayload(
+                    task_id=task_id,
+                    scan_id=scan_id,
+                    user_id=user_id,
+                    file_category=expected_category,
+                    input_path=input_path,
+                    output_path=output_path,
+                    original_filename=orig_name,
+                    sha256=sha256,
+                    created_at=datetime.now(timezone.utc).isoformat(),
+                )
+                if self.queue_manager.publish_task(payload):
+                    update_scan_lifecycle(db, scan_id, status="QUEUED", current_stage="QUEUED")
+                    db.commit()
+                    log_audit_event(
+                        "SCAN_LIFECYCLE",
+                        "TASK_DISPATCHED_TO_QUEUE",
+                        scan_id=scan_id,
+                        user_id=user_id,
+                        status="SUCCESS",
+                        metadata={"queue_task_id": task_id, "category": expected_category},
+                        ip_address=ip_address,
+                        db=db,
+                    )
+                    return ScanResult(
+                        success=True,
+                        scan_id=scan_id,
+                        input_path=input_path,
+                        output_path=output_path,
+                        sha256=sha256,
+                        file_category=detected_category,
+                        risk_level="PENDING",
+                    )
+
+            # Stage 5: Category-specific Sanitization (In-Process Synchronous Mode)
             st_id = record_stage_start(db, scan_id, "SANITIZATION")
             db.commit()
             t0 = time.perf_counter()
@@ -930,6 +975,88 @@ class ScanCoordinator:
             risk_level=scan_row["risk_level"],
             detections=detections,
         )
+
+    def process_completed_worker_result(self, db, result: ResultPayload) -> ScanResult:
+        """
+        Processes a completed result payload published by an asynchronous RabbitMQ worker.
+        Persists detections, handles isolated ECDSA cryptographic signing on the host,
+        and marks the scan as COMPLETED or FAILED.
+        """
+        scan_id = result.scan_id
+        if result.status == "FAILED":
+            update_scan_lifecycle(
+                db,
+                scan_id=scan_id,
+                status="FAILED",
+                current_stage="SANITIZATION",
+                error_message=result.error_message,
+                duration_ms=result.execution_time_ms,
+            )
+            db.commit()
+            return ScanResult(
+                success=False,
+                scan_id=scan_id,
+                error_message=result.error_message,
+            )
+
+        # Persist worker detections
+        total_score = 0
+        for det in result.detections:
+            score = det.get("score", 50)
+            total_score += score
+            db.execute(
+                """
+                INSERT INTO detections (scan_id, item, location, reason, score, action, category, severity, threat_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    scan_id,
+                    det.get("item", "Active Content"),
+                    det.get("location", "Document"),
+                    det.get("reason", "Disarmed by worker"),
+                    score,
+                    det.get("action", "REMOVED"),
+                    det.get("category", "active_content"),
+                    det.get("severity", "medium"),
+                    det.get("threat_id"),
+                ),
+            )
+
+        final_risk = "HIGH" if total_score >= 100 else ("MEDIUM" if total_score >= 50 else "LOW")
+        out_sha256 = result.sha256 or (compute_sha256(result.output_path) if result.output_path else None)
+
+        # Isolated Cryptographic Signing Gate (Host-only privilege)
+        if result.output_path and out_sha256:
+            try:
+                sig_res = signer.sign_hash(out_sha256)
+                record_scan_signature(
+                    db,
+                    scan_id=scan_id,
+                    sha256=out_sha256,
+                    signature_b64=sig_res["signature_b64"],
+                    algorithm=sig_res["algorithm"],
+                    key_id=sig_res["key_id"],
+                    status=sig_res["status"],
+                    signed_at=sig_res.get("signed_at"),
+                )
+            except Exception as exc:
+                logger.warning("Worker result signature failed for scan_id=%s: %s", scan_id, exc)
+
+        update_scan_lifecycle(
+            db,
+            scan_id=scan_id,
+            status="COMPLETED",
+            current_stage="COMPLETED",
+            output_path=result.output_path,
+            sha256=out_sha256,
+            total_score=total_score,
+            risk_level=final_risk,
+            duration_ms=result.execution_time_ms,
+        )
+        db.commit()
+
+        scan_row = self._find_scan_by_id(db, scan_id)
+        return self._build_result_from_scan_row(db, scan_row=scan_row, output_path=result.output_path)
 
     # ------------------------------------------------------------------
     # Filesystem helpers

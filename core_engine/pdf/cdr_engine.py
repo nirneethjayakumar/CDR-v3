@@ -19,14 +19,16 @@ from core_engine.core.transformation.execution_plan import ExecutionPlan, Execut
 
 from .builder import PdfGraphBuilder
 from .writer import PdfWriter
+from .screener import PDFIDScreener, PDFPreTriageError, PDFIDReport
 
 @dataclass(frozen=True)
 class PdfScanReport:
-    """Outcome report containing execution plan and extracted threat evidence."""
+    """Outcome report containing execution plan, threat evidence, and pre-triage report."""
 
     output_path: str
     plan: ExecutionPlan
     threat_matches: Tuple[ThreatMatch, ...]
+    screener_report: Optional[PDFIDReport] = None
 
 
 
@@ -71,10 +73,20 @@ class PdfCDREngine:
 
     def sanitize_with_report(self, input_path: str, output_path: str):
         """
-        Executes the full pipeline: Parse -> Build -> Validate -> Analyze -> Reconstruct
+        Executes the full pipeline:
+        0. Pre-Parser Triage Screener (PDFID Circuit Breaker)
+        1. Parse and Build
+        2. Validate Topology
+        3. Analyze (Dependency Closure)
+        4. Reconstruct and Enforce Grammar
         """
+        # 0. Pre-Parser Triage Screener (Fast linear regex triage on raw bytes)
+        screener = PDFIDScreener()
+        triage_report = screener.inspect(input_path)
+        if not triage_report.is_safe_to_parse:
+            raise PDFPreTriageError(triage_report.rejection_reason)
         
-        # 1. Parse and Build
+        # 1. Parse and Build (C++ QPDF / pikepdf AST)
         with Pdf.open(input_path) as pdf:
             builder = PdfGraphBuilder(pdf)
             graph = builder.build()
@@ -100,4 +112,5 @@ class PdfCDREngine:
             output_path=output_path,
             plan=execution_plan,
             threat_matches=tuple(all_matches),
+            screener_report=triage_report,
         )

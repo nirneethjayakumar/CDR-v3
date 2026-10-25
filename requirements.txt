@@ -22,3 +22,6 @@ pikepdf==10.9.1
 # Cryptographic Document Signing & Verification
 cryptography==49.0.0
 
+# Distributed AMQP Message Broker (RabbitMQ)
+pika==1.4.4
+

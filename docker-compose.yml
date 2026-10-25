@@ -1,4 +1,19 @@
 services:
+  rabbitmq:
+    image: rabbitmq:3.12-management-alpine
+    container_name: cdr-rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rmq_data:/var/lib/rabbitmq
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   cdr-platform:
     build: .
     image: cdr-platform:latest
@@ -8,15 +23,59 @@ services:
     environment:
       - CDR_BASE_DIR=/data
       - FLASK_DEBUG=0
+      - RABBITMQ_HOST=rabbitmq
       # Optional: Supply private key for document signing (via env string or container file path)
       # - CDR_PRIVATE_KEY_PEM=${CDR_PRIVATE_KEY_PEM}
       # - CDR_PRIVATE_KEY_PATH=/data/keys/cdr_private_key.pem
     volumes:
-      # Persists uploads, sanitized output, the SQLite DB, and
-      # generated graphs across container restarts/rebuilds.
       - cdr_data:/data
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
 
+  worker-pdf:
+    build: .
+    image: cdr-platform:latest
+    container_name: cdr-worker-pdf
+    command: python workers/worker_pdf.py
+    user: "10001:10001"
+    environment:
+      - CDR_BASE_DIR=/data
+      - RABBITMQ_HOST=rabbitmq
+    volumes:
+      - cdr_data:/data:rw
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker-ooxml:
+    build: .
+    image: cdr-platform:latest
+    container_name: cdr-worker-ooxml
+    command: python workers/worker_ooxml.py
+    user: "10001:10001"
+    environment:
+      - CDR_BASE_DIR=/data
+      - RABBITMQ_HOST=rabbitmq
+    volumes:
+      - cdr_data:/data:rw
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
   cdr_data:
+  rmq_data:

@@ -40,7 +40,6 @@ test_appended_data.py
 test_payload_string.py
 test_payload_string.pdf
 test_env/*
-tests/*
 
 bechmark_plots/
 clean_doc_baseline_test
