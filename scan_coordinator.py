@@ -651,10 +651,12 @@ class ScanCoordinator:
                     ).upper()
 
                     score_val = score_by_severity.get(severity_val, 30)
+                    def_id = match.definition.id
+                    if def_id == "POLICY-ORPHAN-NODE":
+                        score_val = 0
 
                     item_name = match.definition.name
                     cat_lower = category_val.lower()
-                    def_id = match.definition.id
                     if cat_lower == "macro":
                         item_name = "VBA Macro"
                     elif cat_lower == "activex":
@@ -836,9 +838,11 @@ class ScanCoordinator:
                     ).upper()
 
                     score_val = score_by_severity.get(severity_val, 30)
+                    def_id = match.definition.id
+                    if def_id == "POLICY-ORPHAN-NODE":
+                        score_val = 0
 
                     item_name = match.definition.name
-                    def_id = match.definition.id
 
                     explanation = match.explanation or match.definition.description or op.explanation
 

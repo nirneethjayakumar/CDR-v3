@@ -40,11 +40,13 @@ SUSPICIOUS_TAGS: Tuple[bytes, ...] = (
     b"/URI",
     b"/SubmitForm",
     b"/ImportData",
+    b"/XObject",
 )
 
 # Hard safety ceilings to prevent parser-level Denial of Service
 DEFAULT_MAX_OBJSTM_COUNT = 500
 DEFAULT_MAX_HEX_OBFUSCATIONS = 10
+DEFAULT_MAX_XOBJECT_COUNT = 1000
 
 
 class PDFPreTriageError(Exception):
@@ -74,9 +76,11 @@ class PDFIDScreener:
         self,
         max_objstm_count: int = DEFAULT_MAX_OBJSTM_COUNT,
         max_hex_obfuscations: int = DEFAULT_MAX_HEX_OBFUSCATIONS,
+        max_xobject_count: int = DEFAULT_MAX_XOBJECT_COUNT,
     ) -> None:
         self.max_objstm_count = max_objstm_count
         self.max_hex_obfuscations = max_hex_obfuscations
+        self.max_xobject_count = max_xobject_count
 
     def inspect(self, file_path_or_bytes: Union[str, Path, bytes]) -> PDFIDReport:
         """
@@ -136,7 +140,22 @@ class PDFIDScreener:
                 total_bytes=total_bytes,
             )
 
-        # 4. Assess risk level
+        # 4. Check for XObject Density Bomb
+        xobject_count = tag_counts.get("/XObject", 0)
+        if xobject_count > self.max_xobject_count:
+            return PDFIDReport(
+                is_safe_to_parse=False,
+                obfuscation_count=obfuscated_count,
+                tag_counts=dict(tag_counts),
+                risk_level="CRITICAL",
+                rejection_reason=(
+                    f"XObject density bomb detected: {xobject_count} /XObject references exceeds "
+                    f"safety ceiling ({self.max_xobject_count}). Potential parser memory exhaustion."
+                ),
+                total_bytes=total_bytes,
+            )
+
+        # 5. Assess risk level
         has_active_code = (
             tag_counts.get("/JavaScript", 0) > 0
             or tag_counts.get("/JS", 0) > 0

@@ -150,6 +150,51 @@
           "value": "masquerading_executable"
         }
       ]
+    },
+    {
+      "id": "PDF-FLATE-BOMB-001",
+      "name": "PDF Decompression Bomb (Flate Bomb)",
+      "category": "malformed_content",
+      "severity": "critical",
+      "description": "Detects streams with abnormal compression expansion ratios or excessive uncompressed payload sizes designed to cause denial of service.",
+      "node_types": ["pdf_malformed_stream"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "decompression_bomb"
+        }
+      ]
+    },
+    {
+      "id": "PDF-XOBJECT-NESTING-001",
+      "name": "Excessive XObject Nesting Depth",
+      "category": "malformed_content",
+      "severity": "high",
+      "description": "Detects Form XObjects nested beyond the safety ceiling, designed to exhaust rendering call-stacks.",
+      "node_types": ["pdf_dictionary"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "xobject_depth_exceeded"
+        }
+      ]
+    },
+    {
+      "id": "PDF-XOBJECT-CYCLE-001",
+      "name": "Cyclic Form XObject Reference",
+      "category": "malformed_content",
+      "severity": "critical",
+      "description": "Detects circular Form XObject references that induce infinite rendering loops in downstream viewers.",
+      "node_types": ["pdf_dictionary"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "xobject_cycle_detected"
+        }
+      ]
     }
   ]
 }

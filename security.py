@@ -31,6 +31,19 @@ MAX_ZIP_MEMBERS = 5000
 MAX_ZIP_UNCOMPRESSED_BYTES = 250 * 1024 * 1024  # 250 MB max extracted total
 MAX_ZIP_COMPRESSION_RATIO = 100.0  # Max 100:1 compression ratio limit
 
+# XML Parser Hardening Safeguards
+MAX_XML_DEPTH = 50  # Maximum tag nesting depth to prevent call stack exhaustion
+MAX_XML_ATTRIBUTES_PER_ELEMENT = 200  # Prevent quadratic duplicate-attribute checks
+MAX_XML_NAME_LENGTH = 256  # Prevent buffer overflow / memory bloat from identifier spam
+MAX_XML_NAMESPACES = 50  # Maximum declared namespaces per XML part
+
+# PDF Decompression Bomb & Stream Safeguards
+MAX_PDF_STREAM_UNCOMPRESSED_BYTES = 50 * 1024 * 1024  # 50 MB max per stream
+MAX_PDF_TOTAL_UNCOMPRESSED_BYTES = 250 * 1024 * 1024  # 250 MB max extracted total per PDF
+MAX_PDF_STREAM_COMPRESSION_RATIO = 100.0  # Max 100:1 compression ratio limit
+MAX_PDF_FILTER_CHAIN_LENGTH = 2  # Max chained filters (e.g. [/FlateDecode, /ASCII85Decode])
+MAX_PDF_XOBJECT_NESTING_DEPTH = 8  # Max depth of Form XObject hierarchy
+
 
 class SecurityError(Exception):
     """Base exception for security boundary violations."""
@@ -170,10 +183,62 @@ def inspect_zip_archive(
 # XML PARSER HARDENING (XXE & ENTITY EXPANSION DEFENSE)
 # ====================================================================
 
+def validate_xml_tree_structure(
+    root: Any,
+    max_depth: int = MAX_XML_DEPTH,
+    max_attributes_per_element: int = MAX_XML_ATTRIBUTES_PER_ELEMENT,
+    max_name_length: int = MAX_XML_NAME_LENGTH,
+    max_namespaces: int = MAX_XML_NAMESPACES,
+) -> None:
+    """
+    Validates structural properties of an XML tree to prevent DoS attacks:
+    - Stack exhaustion via excessive nesting depth
+    - Quadratic parsing / duplicate attribute checking via attribute bloat
+    - Namespace explosion attacks
+    - Excessive identifier lengths
+    Raises XMLSecurityError on violation.
+    """
+    stack = [(root, 1)]
+    namespaces: set[str] = set()
+
+    while stack:
+        node, depth = stack.pop()
+        if depth > max_depth:
+            raise XMLSecurityError(
+                f"XML nesting depth ({depth}) exceeds safety ceiling ({max_depth}). "
+                f"Potential stack exhaustion attack."
+            )
+
+        tag = getattr(node, "tag", "")
+        if isinstance(tag, str):
+            if len(tag) > max_name_length:
+                raise XMLSecurityError(
+                    f"XML tag name length ({len(tag)}) exceeds safety limit ({max_name_length})."
+                )
+            if tag.startswith("{") and "}" in tag:
+                ns = tag[1:tag.index("}")]
+                namespaces.add(ns)
+                if len(namespaces) > max_namespaces:
+                    raise XMLSecurityError(
+                        f"XML declared namespace count ({len(namespaces)}) exceeds safety limit ({max_namespaces})."
+                    )
+
+        attrib = getattr(node, "attrib", {})
+        if len(attrib) > max_attributes_per_element:
+            raise XMLSecurityError(
+                f"XML element attribute count ({len(attrib)}) exceeds safety limit ({max_attributes_per_element}). "
+                f"Potential quadratic parsing attack."
+            )
+
+        for child in node:
+            stack.append((child, depth + 1))
+
+
 def safe_parse_xml(xml_source: str | bytes | Path | io.BufferedIOBase) -> ET.Element:
     """
     Parses XML data safely without resolving DTD external entities or loading remote resources.
     Uses lxml with hardened flags if available, falling back to ElementTree with entity checks.
+    Enforces tree depth, attribute bloat, and namespace ceilings.
     Raises XMLSecurityError on malformed XML or entity expansion detection.
     """
     raw_bytes = b""
@@ -198,7 +263,9 @@ def safe_parse_xml(xml_source: str | bytes | Path | io.BufferedIOBase) -> ET.Ele
             huge_tree=False,
             remove_comments=False,
         )
-        return lxml_etree.fromstring(raw_bytes, parser)
+        root = lxml_etree.fromstring(raw_bytes, parser)
+        validate_xml_tree_structure(root)
+        return root
     except XMLSecurityError:
         raise
     except ImportError:
@@ -208,7 +275,11 @@ def safe_parse_xml(xml_source: str | bytes | Path | io.BufferedIOBase) -> ET.Ele
 
     try:
         content = raw_bytes.decode("utf-8", errors="replace")
-        return ET.fromstring(content)
+        root = ET.fromstring(content)
+        validate_xml_tree_structure(root)
+        return root
+    except XMLSecurityError:
+        raise
     except Exception as exc:
         raise XMLSecurityError(f"Malformed or unsafe XML payload: {exc}")
 

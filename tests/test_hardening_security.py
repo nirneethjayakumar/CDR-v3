@@ -136,3 +136,30 @@ def test_configurable_rate_limiter_storage():
     storage.release_concurrent("user_42")
     c4 = storage.acquire_concurrent("user_42", max_concurrent=2)
     assert c4 is True  # Slot released, now allowed
+
+
+def test_safe_xml_parsing_excessive_nesting_rejection():
+    """Test that XML payloads exceeding depth ceiling are rejected."""
+    # Build deeply nested XML: <tag><tag>... 60 deep ...</tag></tag>
+    depth = 60
+    nested_xml = ("<item>" * depth) + "payload" + ("</item>" * depth)
+    with pytest.raises(XMLSecurityError, match="XML nesting depth"):
+        safe_parse_xml(nested_xml)
+
+
+def test_safe_xml_parsing_attribute_bloat_rejection():
+    """Test that XML elements with excessive attribute counts are rejected."""
+    # Build tag with 250 attributes (limit is 200)
+    attrs = " ".join([f'attr_{i}="{i}"' for i in range(250)])
+    bloated_xml = f"<root {attrs}>content</root>"
+    with pytest.raises(XMLSecurityError, match="attribute count"):
+        safe_parse_xml(bloated_xml)
+
+
+def test_safe_xml_parsing_namespace_flood_rejection():
+    """Test that XML with excessive distinct namespaces is rejected."""
+    # Build XML with 60 distinct namespaces (limit is 50)
+    ns_tags = "".join([f'<ns{i}:tag xmlns:ns{i}="http://example.com/ns{i}"/>' for i in range(60)])
+    flooded_xml = f"<root>{ns_tags}</root>"
+    with pytest.raises(XMLSecurityError, match="declared namespace count"):
+        safe_parse_xml(flooded_xml)

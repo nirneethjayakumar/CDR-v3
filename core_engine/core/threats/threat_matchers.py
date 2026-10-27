@@ -255,7 +255,7 @@ class StrictAllowlistMatcher(ThreatMatcher):
                 name="Unrecognized Relationship Type",
                 description=f"Relationship type '{relationship.relationship_type}' is not in the strict allowlist.",
                 category=ThreatCategory.BINARY, # Fallback category
-                severity=ThreatSeverity.CRITICAL,
+                severity=ThreatSeverity.LOW,
                 node_types=frozenset({GraphNodeType.RELATIONSHIP}),
                 conditions=(dummy_condition,),
                 enabled=True
@@ -325,7 +325,7 @@ class StrictPdfAllowlistMatcher(ThreatMatcher):
                 id=f"PDF-DENY-UNKNOWN-ACTION",
                 name=f"Unknown/Disallowed Action: {actual_action}",
                 category=ThreatCategory.INTERACTIVE_ACTION,
-                severity=ThreatSeverity.HIGH,
+                severity=ThreatSeverity.MEDIUM,
                 description=f"Action type {actual_action} is not in the strict allowlist and has been dropped.",
                 node_types=frozenset({GraphNodeType.PDF_ACTION}),
                 conditions=(dummy_condition,)
@@ -384,7 +384,7 @@ class StrictPdfAnnotationAllowlistMatcher(ThreatMatcher):
                 id=f"PDF-DENY-UNKNOWN-ANNOTATION",
                 name=f"Unknown/Disallowed Annotation: {actual_subtype}",
                 category=ThreatCategory.INTERACTIVE_ACTION,
-                severity=ThreatSeverity.HIGH,
+                severity=ThreatSeverity.LOW,
                 description=f"Annotation subtype {actual_subtype} is not in the strict allowlist and has been dropped.",
                 node_types=frozenset({GraphNodeType.PDF_ANNOTATION}),
                 conditions=(dummy_condition,)

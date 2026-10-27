@@ -24,7 +24,7 @@ class PdfWriter:
             if op.operation == OperationType.REMOVE_NODE:
                 node = graph.generic_nodes.get(op.target_node)
                 if node:
-                    # If this is a malformed stream or an unknown stream type (obfuscated payload),
+                    # If this is a malformed stream, bomb, or unknown stream type,
                     # truncate it to 0 bytes to destroy the payload without corrupting the document.
                     node_type = node.get("type")
                     if node_type in ("pdf_malformed_stream", "pdf_unknown_stream", "pdf_masquerading_executable"):
@@ -34,8 +34,7 @@ class PdfWriter:
                                 stream_obj.write(b"")
                             except Exception:
                                 pass
-                        continue
-                        
+
                     # Standard topological deletion
                     parent_dict = node.get("parent_dict")
                     parent_key = node.get("parent_key")
