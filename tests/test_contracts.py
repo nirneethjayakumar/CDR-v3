@@ -26,7 +26,7 @@ from core_engine.core.transformation.execution_plan import (
 
 DATABASE_DIR = Path(__file__).resolve().parents[1] / "core_engine" / "ooxml" / "threats" / "database"
 
-RELATIONSHIP_DEFINITION_COUNT = 3
+RELATIONSHIP_DEFINITION_COUNT = 7
 CONTENT_TYPE_DEFINITION_COUNT = 5
 
 

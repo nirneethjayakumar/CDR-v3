@@ -412,6 +412,115 @@ class TestCtDigitalSignatureOrigin001:
 
 
 # ═══════════════════════════════════════════════════════════════════════
+
+class TestRelOleExternal001:
+    """REL-OLE-EXTERNAL-001: External OLE Object Reference (Follina / Remote Stager)."""
+
+    RULE_ID = "REL-OLE-EXTERNAL-001"
+
+    def test_fires_on_external_ole_relationship(self):
+        defn = _ALL_DEFINITIONS[self.RULE_ID]
+        matcher = DeclarativeThreatMatcher(defn)
+        graph, node_id = _relationship_graph(
+            relationship_type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject",
+            target_mode=TargetMode.EXTERNAL,
+        )
+        result = matcher.matches(graph, node_id)
+        assert result is not None
+        assert result.definition.id == self.RULE_ID
+        assert result.definition.severity is ThreatSeverity.CRITICAL
+
+    def test_does_not_fire_on_internal_ole_relationship(self):
+        defn = _ALL_DEFINITIONS[self.RULE_ID]
+        matcher = DeclarativeThreatMatcher(defn)
+        graph, node_id = _relationship_graph(
+            relationship_type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject",
+            target_mode=TargetMode.INTERNAL,
+        )
+        assert matcher.matches(graph, node_id) is None
+
+
+class TestRelOleBinaryPayload001:
+    """REL-OLE-BINARY-PAYLOAD-001: Binary OLE Object Payload (CVE-2017-11882)."""
+
+    RULE_ID = "REL-OLE-BINARY-PAYLOAD-001"
+
+    def test_fires_on_binary_ole_relationship(self):
+        defn = _ALL_DEFINITIONS[self.RULE_ID]
+        matcher = DeclarativeThreatMatcher(defn)
+        graph, node_id = _relationship_graph(
+            relationship_type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject",
+            target_uri="embeddings/oleObject1.bin",
+        )
+        result = matcher.matches(graph, node_id)
+        assert result is not None
+        assert result.definition.id == self.RULE_ID
+        assert result.definition.severity is ThreatSeverity.CRITICAL
+
+    def test_does_not_fire_on_spreadsheet_ole_relationship(self):
+        defn = _ALL_DEFINITIONS[self.RULE_ID]
+        matcher = DeclarativeThreatMatcher(defn)
+        graph, node_id = _relationship_graph(
+            relationship_type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/oleObject",
+            target_uri="embeddings/Microsoft_Excel_Sheet1.xlsx",
+        )
+        assert matcher.matches(graph, node_id) is None
+
+
+class TestRelPackageExternal001:
+    """REL-PACKAGE-EXTERNAL-001: External Package Reference."""
+
+    RULE_ID = "REL-PACKAGE-EXTERNAL-001"
+
+    def test_fires_on_external_package(self):
+        defn = _ALL_DEFINITIONS[self.RULE_ID]
+        matcher = DeclarativeThreatMatcher(defn)
+        graph, node_id = _relationship_graph(
+            relationship_type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package",
+            target_mode=TargetMode.EXTERNAL,
+        )
+        result = matcher.matches(graph, node_id)
+        assert result is not None
+        assert result.definition.id == self.RULE_ID
+        assert result.definition.severity is ThreatSeverity.CRITICAL
+
+    def test_does_not_fire_on_internal_package(self):
+        defn = _ALL_DEFINITIONS[self.RULE_ID]
+        matcher = DeclarativeThreatMatcher(defn)
+        graph, node_id = _relationship_graph(
+            relationship_type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package",
+            target_mode=TargetMode.INTERNAL,
+        )
+        assert matcher.matches(graph, node_id) is None
+
+
+class TestRelPackageBinary001:
+    """REL-PACKAGE-BINARY-001: Binary Embedded Package Payload."""
+
+    RULE_ID = "REL-PACKAGE-BINARY-001"
+
+    def test_fires_on_binary_package(self):
+        defn = _ALL_DEFINITIONS[self.RULE_ID]
+        matcher = DeclarativeThreatMatcher(defn)
+        graph, node_id = _relationship_graph(
+            relationship_type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package",
+            target_uri="embeddings/package.bin",
+        )
+        result = matcher.matches(graph, node_id)
+        assert result is not None
+        assert result.definition.id == self.RULE_ID
+        assert result.definition.severity is ThreatSeverity.CRITICAL
+
+    def test_does_not_fire_on_safe_package(self):
+        defn = _ALL_DEFINITIONS[self.RULE_ID]
+        matcher = DeclarativeThreatMatcher(defn)
+        graph, node_id = _relationship_graph(
+            relationship_type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package",
+            target_uri="embeddings/document.docx",
+        )
+        assert matcher.matches(graph, node_id) is None
+
+
 # COVERAGE ENFORCEMENT
 # ═══════════════════════════════════════════════════════════════════════
 
@@ -422,6 +531,10 @@ _TESTED_RULE_IDS = frozenset({
     "REL-ACTIVEX-CONTROL-001",
     "REL-EXTERNAL-HYPERLINK-001",
     "REL-DIVERGENT-REP-001",
+    "REL-OLE-EXTERNAL-001",
+    "REL-OLE-BINARY-PAYLOAD-001",
+    "REL-PACKAGE-EXTERNAL-001",
+    "REL-PACKAGE-BINARY-001",
     "CT-VBA-PROJECT-001",
     "CT-ACTIVEX-BINARY-001",
     "CT-ACTIVEX-XML-001",
