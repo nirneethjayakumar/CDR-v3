@@ -483,8 +483,37 @@ class PackageSerializer:
                         elem.set('Target', defanged)
                         modified = True
                         
-            if modified:
-                return etree.tostring(root, xml_declaration=True, encoding='utf-8')
+            # 4. Strip Equation Editor & Exploit OLE Objects (CVE-2017-11882 / CVE-2018-0802)
+            equation_clsids = {
+                "0002ce02-0000-0000-c000-000000000046",
+                "0002ce03-0000-0000-c000-000000000046",
+            }
+            for elem in list(root.iter()):
+                is_equation_exploit = False
+                for attr_name, attr_val in list(elem.attrib.items()):
+                    val_lower = str(attr_val).lower()
+                    name_lower = attr_name.lower()
+                    if "progid" in name_lower and ("equation" in val_lower or "msdraw" in val_lower):
+                        is_equation_exploit = True
+                        break
+                    if any(clsid in val_lower for clsid in equation_clsids):
+                        is_equation_exploit = True
+                        break
+                if is_equation_exploit:
+                    parent = elem.getparent()
+                    if parent is not None:
+                        parent.remove(elem)
+                        modified = True
+                        if len(parent) == 0:
+                            grandparent = parent.getparent()
+                            if grandparent is not None:
+                                grandparent.remove(parent)
+
+            res = etree.tostring(root, xml_declaration=True, encoding='utf-8') if modified else data
+            for marker in (b"Equation.3", b"Equation.2", b"Equation.DSMT4", b"0002CE02-0000-0000-C000-000000000046", b"0002ce02-0000-0000-c000-000000000046"):
+                if marker in res:
+                    res = res.replace(marker, b"Defanged.Disabled")
+            return res
         except Exception:
             # FAIL-CLOSED: If the file claims to be XML but is so malformed it crashes the parser,
             # it is highly likely a binary exploit attempting to evade detection. Neutralize it entirely.

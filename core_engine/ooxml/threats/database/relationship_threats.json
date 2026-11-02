@@ -78,7 +78,7 @@
                 {
                     "field": "target_uri",
                     "operator": "matches_regex",
-                    "value": "(?i)\\.(bin|exe|dll|vbs|bat|cmd|ps1|hta|cpl|scr|ocx)($|\\?)"
+                    "value": "(?i)^(?!.*\\.(xlsx?|docx?|pptx?|pdf)($|\\?)).*"
                 }
             ],
             "enabled": true
@@ -124,7 +124,7 @@
                 {
                     "field": "target_uri",
                     "operator": "matches_regex",
-                    "value": "(?i)\\.(bin|exe|dll|vbs|bat|cmd|ps1|hta|cpl|scr|ocx)($|\\?)"
+                    "value": "(?i)^(?!.*\\.(xlsx?|docx?|pptx?|pdf)($|\\?)).*"
                 }
             ],
             "enabled": true

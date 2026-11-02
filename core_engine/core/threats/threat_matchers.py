@@ -12,9 +12,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, FrozenSet, Optional
 
-from core_engine.core.entities import PackageGraph
-
-from .enums import ConditionOperator, GraphNodeType
+from core_engine.core.entities import PackageGraph, TargetMode
+from .enums import ConditionOperator, GraphNodeType, ThreatCategory, ThreatSeverity
 from .threat_definition import ThreatCondition, ThreatDefinition
 
 __all__ = [
@@ -240,9 +239,36 @@ class StrictAllowlistMatcher(ThreatMatcher):
         if relationship.relationship_type not in self.allowed_types:
             # We must return a ThreatMatch to trigger removal
             # Since we don't have a ThreatDefinition for this (it's implicit),
-            # we create a synthetic one for logging purposes.
-            from core_engine.core.threats.threat_definition import ThreatDefinition, ThreatCondition
-            from core_engine.core.threats.enums import ThreatCategory, ThreatSeverity, ConditionOperator
+            # we create a synthetic one with calibrated severity based on target type.
+            target_uri_str = str(relationship.target_uri or "").lower()
+            is_external = (
+                relationship.target_mode == TargetMode.EXTERNAL
+                or target_uri_str.startswith(("http://", "https://", "ftp://", "file://", "\\\\"))
+            )
+
+            # Check if this unlisted relationship targets a binary or embedded executable object
+            is_binary_target = (
+                target_uri_str.endswith((".bin", ".exe", ".dll", ".vbs", ".bat", ".cmd", ".ps1", ".ocx", ".scr", ".cpl", ".msi"))
+                or "embeddings/" in target_uri_str
+                or "oleobject" in target_uri_str
+                or "activex" in target_uri_str
+            )
+
+            if is_binary_target:
+                severity = ThreatSeverity.CRITICAL
+                category = ThreatCategory.EMBEDDED_OBJECT
+                threat_name = "Unrecognized Binary Payload Relationship"
+                threat_desc = f"Relationship type '{relationship.relationship_type}' targets embedded binary payload '{relationship.target_uri}' outside the allowlist."
+            elif is_external:
+                severity = ThreatSeverity.HIGH
+                category = ThreatCategory.EXTERNAL_REFERENCE
+                threat_name = "Unrecognized External Relationship"
+                threat_desc = f"External relationship type '{relationship.relationship_type}' targeting '{relationship.target_uri}' is not in the strict allowlist."
+            else:
+                severity = ThreatSeverity.LOW
+                category = ThreatCategory.BINARY
+                threat_name = "Unrecognized Relationship Type"
+                threat_desc = f"Relationship type '{relationship.relationship_type}' is not in the strict allowlist."
             
             dummy_condition = ThreatCondition(
                 field="relationship_type",
@@ -252,10 +278,10 @@ class StrictAllowlistMatcher(ThreatMatcher):
             
             synthetic_def = ThreatDefinition(
                 id="POLICY-ALLOWLIST-VIOLATION",
-                name="Unrecognized Relationship Type",
-                description=f"Relationship type '{relationship.relationship_type}' is not in the strict allowlist.",
-                category=ThreatCategory.BINARY, # Fallback category
-                severity=ThreatSeverity.LOW,
+                name=threat_name,
+                description=threat_desc,
+                category=category,
+                severity=severity,
                 node_types=frozenset({GraphNodeType.RELATIONSHIP}),
                 conditions=(dummy_condition,),
                 enabled=True
@@ -312,9 +338,6 @@ class StrictPdfAllowlistMatcher(ThreatMatcher):
             actual_action = f"/{action_type}" if not str(action_type).startswith("/") else str(action_type)
 
         if actual_action not in self.allowed_actions:
-            from core_engine.core.threats.threat_definition import ThreatDefinition, ThreatCondition
-            from core_engine.core.threats.enums import ThreatCategory, ThreatSeverity, ConditionOperator
-            
             dummy_condition = ThreatCondition(
                 field="action_type",
                 operator=ConditionOperator.EQUALS,
@@ -371,9 +394,6 @@ class StrictPdfAnnotationAllowlistMatcher(ThreatMatcher):
             pass
 
         if actual_subtype not in self.allowed_annotations:
-            from core_engine.core.threats.threat_definition import ThreatDefinition, ThreatCondition
-            from core_engine.core.threats.enums import ThreatCategory, ThreatSeverity, ConditionOperator
-            
             dummy_condition = ThreatCondition(
                 field="subtype",
                 operator=ConditionOperator.EQUALS,
@@ -397,4 +417,3 @@ class StrictPdfAnnotationAllowlistMatcher(ThreatMatcher):
             )
             
         return None
-

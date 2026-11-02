@@ -215,3 +215,17 @@ def test_excel_invalidates_calc_chain_when_sheet_modified(tmp_path):
         sheet_data = z.read("xl/worksheets/sheet1.xml").decode("utf-8")
         assert "<x:worksheet" not in sheet_data
         assert "rIdVmlThreat" not in sheet_data
+
+
+def test_micro_sanitize_xml_scrubs_equation_editor_markers():
+    """Verify that Equation Editor exploit markers (CVE-2017-11882) are scrubbed from XML/VML."""
+    vml_content = b"""<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
+    <v:shape id="_x0000_s1025" type="#_x0000_t75">
+        <o:OLEObject Type="Embed" ProgID="Equation.3" ShapeID="_x0000_s1025" DrawAspect="Content" ObjectID="_1593510526"/>
+    </v:shape>
+</xml>"""
+
+    sanitized = PackageSerializer._micro_sanitize_xml(vml_content)
+    assert b"Equation.3" not in sanitized
+    assert b"0002CE02-0000-0000-C000-000000000046" not in sanitized
+    assert b"ProgID" not in sanitized
