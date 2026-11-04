@@ -28,6 +28,27 @@ class PdfNodeId:
     def obj(obj_num: int, gen_num: int) -> str:
         return f"PDF::OBJ::{obj_num}_{gen_num}"
 
+def check_font_sing_exploit(data: bytes) -> bool:
+    """Detects TrueType/OpenType SFNT fonts carrying the CVE-2010-2883 SING table."""
+    if len(data) < 28 or b"SING" not in data:
+        return False
+    version = data[:4]
+    if version not in (b"\x00\x01\x00\x00", b"OTTO", b"true", b"typ1"):
+        return False
+    try:
+        num_tables = int.from_bytes(data[4:6], byteorder="big")
+        offset = 12
+        for _ in range(num_tables):
+            if offset + 16 > len(data):
+                break
+            tag = data[offset:offset+4]
+            if tag == b"SING":
+                return True
+            offset += 16
+    except Exception:
+        pass
+    return False
+
 class PdfGraphBuilder:
     """Builds a PackageGraph from a pikepdf document."""
 
@@ -310,7 +331,16 @@ class PdfGraphBuilder:
                     )
                     continue # Skip structural validation, it's already flagged for destruction
 
-                # 3. Strict Stream Type Allowlist (Positive Selection)
+                # 3. Font Stream Vulnerability Inspection (CVE-2010-2883 SING Table)
+                if check_font_sing_exploit(stream_bytes):
+                    set_or_update_stream_node(
+                        GraphNodeType.PDF_FONT_EXPLOIT.value,
+                        "cve_2010_2883_sing",
+                        "Font stream contains exploit-bearing SING table (CVE-2010-2883)"
+                    )
+                    continue
+
+                # 4. Strict Stream Type Allowlist (Positive Selection)
                 # If a stream has NO /Type, it's typically a valid Page Content stream.
                 if Name.Type in obj:
                     stream_type = obj.Type
@@ -444,7 +474,13 @@ class PdfGraphBuilder:
             xfa_node_id = f"{node_id}::XFA"
             self.graph.add_generic_node(
                 xfa_node_id, 
-                {"type": GraphNodeType.PDF_STREAM.value, "key": Name.XFA}
+                {
+                    "type": GraphNodeType.PDF_STREAM.value,
+                    "key": str(Name.XFA),
+                    "obj": acro_form.XFA,
+                    "parent_dict": acro_form,
+                    "parent_key": Name.XFA
+                }
             )
             self.graph.add_edge(node_id, xfa_node_id, EdgeType.PDF_REFERENCE)
             

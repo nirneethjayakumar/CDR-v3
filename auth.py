@@ -114,6 +114,10 @@ def create_user(db, username: str, email: str, password: str, role: str = "USER"
             (username, email, pwd_hash, role),
         )
         db.commit()
+        try:
+            db.execute("PRAGMA wal_checkpoint(PASSIVE);")
+        except Exception:
+            pass
         user_id = cur.lastrowid
         user = get_user_by_id(db, user_id)
         logger.info("Created new user username=%s id=%s", username, user_id)

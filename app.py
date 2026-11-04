@@ -90,6 +90,8 @@ configure_structured_logging()
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "cdr-secret-key-change-in-production-v3")
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB payload cap
+app.config["REMEMBER_COOKIE_DURATION"] = timedelta(days=30)
+app.config["REMEMBER_COOKIE_REFRESH_EACH_REQUEST"] = True
 
 login_manager = LoginManager()
 login_manager.init_app(app)

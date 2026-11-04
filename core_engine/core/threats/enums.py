@@ -21,6 +21,7 @@ class GraphNodeType(Enum):
     PDF_MALFORMED_STREAM = "pdf_malformed_stream"
     PDF_UNKNOWN_STREAM = "pdf_unknown_stream"
     PDF_MASQUERADING_EXECUTABLE = "pdf_masquerading_executable"
+    PDF_FONT_EXPLOIT = "pdf_font_exploit"
 
 
 class ThreatCategory(Enum):
@@ -56,4 +57,3 @@ __all__ = [
     "ConditionOperator",
     "ThreatSeverity",
 ]
-

@@ -28,7 +28,7 @@ services:
       # - CDR_PRIVATE_KEY_PEM=${CDR_PRIVATE_KEY_PEM}
       # - CDR_PRIVATE_KEY_PATH=/data/keys/cdr_private_key.pem
     volumes:
-      - cdr_data:/data
+      - ./data:/data
     depends_on:
       rabbitmq:
         condition: service_healthy
@@ -44,7 +44,7 @@ services:
       - CDR_BASE_DIR=/data
       - RABBITMQ_HOST=rabbitmq
     volumes:
-      - cdr_data:/data:rw
+      - ./data:/data:rw
     deploy:
       resources:
         limits:
@@ -65,7 +65,7 @@ services:
       - CDR_BASE_DIR=/data
       - RABBITMQ_HOST=rabbitmq
     volumes:
-      - cdr_data:/data:rw
+      - ./data:/data:rw
     deploy:
       resources:
         limits:

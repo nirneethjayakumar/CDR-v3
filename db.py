@@ -47,8 +47,10 @@ def get_db(db_path: Optional[str | Path] = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
     try:
         conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
     except Exception:
         pass
     return conn
@@ -63,7 +65,8 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
     DB_PATH = Path(db_path) if db_path else get_default_db_path()
     os.makedirs(DB_PATH.parent, exist_ok=True)
 
-    with get_db(DB_PATH) as db:
+    db = get_db(DB_PATH)
+    try:
         # ==================================================
         # TABLE: users
         # Stores user authentication details and metadata
@@ -441,6 +444,16 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
             COALESCE(detected_type, 'UNKNOWN') AS file_type
         FROM cdr_logs
         """)
+
+        db.commit()
+
+        # Passive WAL checkpoint to ensure all initialization is flushed to disk
+        try:
+            db.execute("PRAGMA wal_checkpoint(PASSIVE);")
+        except Exception:
+            pass
+    finally:
+        db.close()
 
 
 # ====================================================================

@@ -88,3 +88,84 @@ def test_dctdecode_jpeg_image_preserved(tmp_path):
             if data.get("key") == "malformed_stream"
         ]
         assert len(malformed_streams) == 0, f"JPEG stream was flagged as malformed: {malformed_streams}"
+
+
+def test_cve_2010_2883_font_sing_disarmed(tmp_path):
+    """
+    Test that a font stream carrying a CVE-2010-2883 SING table is detected as a threat
+    and surgically disarmed by stripping the SING table and zeroing its payload.
+    """
+    import struct
+    
+    hdr = struct.pack(">4sHHHH", b"\x00\x01\x00\x00", 2, 32, 1, 0)
+    rec_head = struct.pack(">4sIII", b"head", 1234, 44, 20)
+    rec_sing = struct.pack(">4sIII", b"SING", 5678, 64, 40)
+    dummy_head_data = b"H" * 20
+    dummy_sing_payload = b"EXPLOIT_SHELLCODE_CVE_2010_2883" + b"\x90" * 8
+    font_bytes = hdr + rec_head + rec_sing + dummy_head_data + dummy_sing_payload
+
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page()
+    compressed_font = zlib.compress(font_bytes)
+    font_stream = pdf.make_stream(compressed_font)
+    font_stream.stream_dict[pikepdf.Name.Filter] = pikepdf.Name.FlateDecode
+    font_stream.stream_dict[pikepdf.Name.Type] = pikepdf.Name.Stream
+    font_stream.stream_dict[pikepdf.Name.Length1] = len(font_bytes)
+
+    page.Resources = pikepdf.Dictionary()
+    page.Resources[pikepdf.Name.Font] = pikepdf.Dictionary()
+    
+    font_dict = pikepdf.Dictionary()
+    font_dict[pikepdf.Name.Type] = pikepdf.Name.Font
+    font_dict[pikepdf.Name.Subtype] = pikepdf.Name.TrueType
+    font_dict[pikepdf.Name.FontFile2] = font_stream
+    page.Resources.Font[pikepdf.Name("/F1")] = font_dict
+
+    malicious_pdf = tmp_path / "cve_2010_2883_sample.pdf"
+    sanitized_pdf = tmp_path / "cve_2010_2883_sanitized.pdf"
+    pdf.save(malicious_pdf)
+
+    engine = PdfCDREngine()
+    report = engine.sanitize_with_report(str(malicious_pdf), str(sanitized_pdf))
+
+    # Threat must be identified
+    sing_threats = [m for m in report.threat_matches if m.definition.id == "PDF-FONT-SING-EXPLOIT-001"]
+    assert len(sing_threats) >= 1, f"CVE-2010-2883 SING threat was not flagged: {report.threat_matches}"
+
+    # Sanitized font must have SING table removed and payload purged
+    with pikepdf.open(sanitized_pdf) as clean_pdf:
+        clean_stream = clean_pdf.pages[0].Resources.Font[pikepdf.Name("/F1")].FontFile2
+        decompressed_font = clean_stream.read_bytes()
+        assert b"SING" not in decompressed_font, "SING table tag still present in sanitized font"
+        assert b"EXPLOIT_SHELLCODE" not in decompressed_font, "Exploit payload still present in sanitized font"
+        assert b"head" in decompressed_font, "Valid head table was corrupted"
+
+
+def test_acroform_autoaction_hardened(tmp_path):
+    """
+    Test that AcroForm and Page auto-actions are stripped during CDR without corrupting the document.
+    """
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page()
+    page_aa = pikepdf.Dictionary()
+    act = pikepdf.Dictionary()
+    act[pikepdf.Name.S] = pikepdf.Name.JavaScript
+    page_aa[pikepdf.Name.O] = act
+    page[pikepdf.Name.AA] = page_aa
+    
+    pdf.Root.AcroForm = pikepdf.Dictionary()
+    pdf.Root.AcroForm.Fields = pikepdf.Array()
+
+    test_pdf = tmp_path / "acroform_aa.pdf"
+    sanitized_pdf = tmp_path / "acroform_aa_clean.pdf"
+    pdf.save(test_pdf)
+
+    engine = PdfCDREngine()
+    engine.sanitize(str(test_pdf), str(sanitized_pdf))
+
+    with pikepdf.open(sanitized_pdf) as clean_pdf:
+        # Root.AcroForm should be removed because it had zero fields
+        assert pikepdf.Name.AcroForm not in clean_pdf.Root
+        # Page AA should be removed
+        assert pikepdf.Name.AA not in clean_pdf.pages[0]
+

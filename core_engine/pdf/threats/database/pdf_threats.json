@@ -47,6 +47,36 @@
       ]
     },
     {
+      "id": "PDF-JAVASCRIPT-ACTION-001",
+      "name": "PDF JavaScript Action Execution",
+      "category": "javascript",
+      "severity": "critical",
+      "description": "Detects action dictionaries configured to execute JavaScript (/S /JavaScript), which can execute WMI queries, droppers, or shell commands.",
+      "node_types": ["pdf_action"],
+      "conditions": [
+        {
+          "field": "S",
+          "operator": "equals",
+          "value": "/JavaScript"
+        }
+      ]
+    },
+    {
+      "id": "PDF-XFA-001",
+      "name": "Dynamic XFA Form (Script Execution Vector)",
+      "category": "interactive_action",
+      "severity": "high",
+      "description": "Detects dynamic XML Forms Architecture (XFA) streams, which allow embedded JavaScript and WMI command execution.",
+      "node_types": ["pdf_stream", "pdf_dictionary"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "/XFA"
+        }
+      ]
+    },
+    {
       "id": "PDF-AA-001",
       "name": "PDF Additional Actions",
       "category": "interactive_action",
@@ -193,6 +223,21 @@
           "field": "key",
           "operator": "equals",
           "value": "xobject_cycle_detected"
+        }
+      ]
+    },
+    {
+      "id": "PDF-FONT-SING-EXPLOIT-001",
+      "name": "Font Stream SING Table Vulnerability (CVE-2010-2883)",
+      "category": "malformed_content",
+      "severity": "critical",
+      "description": "Detects TrueType/OpenType font streams containing the deprecated SING table used in CoolType buffer overflow exploits.",
+      "node_types": ["pdf_font_exploit"],
+      "conditions": [
+        {
+          "field": "key",
+          "operator": "equals",
+          "value": "cve_2010_2883_sing"
         }
       ]
     }

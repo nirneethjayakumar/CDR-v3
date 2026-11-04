@@ -18,13 +18,18 @@ from werkzeug.utils import secure_filename
 
 logger = logging.getLogger(__name__)
 
-# Default base directory if not overridden via environment variable
-DEFAULT_BASE_DIR = os.environ.get("CDR_BASE_DIR", os.path.join(os.getcwd(), "data"))
+# Default base directory anchored to the project root directory, not ephemeral cwd
+REPO_ROOT = Path(__file__).resolve().parent
+DEFAULT_BASE_DIR = Path(os.environ.get("CDR_BASE_DIR", REPO_ROOT / "data")).resolve()
 
 
 def get_base_dir() -> Path:
     """Return the resolved absolute Path to the application base storage directory."""
-    base_dir = Path(os.environ.get("CDR_BASE_DIR", DEFAULT_BASE_DIR)).resolve()
+    raw = os.environ.get("CDR_BASE_DIR")
+    if raw:
+        base_dir = Path(raw).resolve()
+    else:
+        base_dir = DEFAULT_BASE_DIR
     base_dir.mkdir(parents=True, exist_ok=True)
     return base_dir
 

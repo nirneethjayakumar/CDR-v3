@@ -29,6 +29,7 @@ COPY . .
 # ---- Runtime data directory (mounted as a volume; see docker-compose.yml) ----
 ENV CDR_BASE_DIR=/data
 RUN mkdir -p /data && chown -R cdr:cdr /data /app
+VOLUME ["/data"]
 
 USER cdr
 
