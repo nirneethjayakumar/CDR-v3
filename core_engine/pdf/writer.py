@@ -8,10 +8,75 @@ and interactive form flattener policy during reconstruction.
 """
 
 import math
+import re
 import struct
-from pikepdf import Pdf, Name, Dictionary, Array, Stream
+from pikepdf import (
+    Pdf, Name, Dictionary, Array, Stream, String, Operator,
+    parse_content_stream, unparse_content_stream, ContentStreamInstruction
+)
 from core_engine.core.transformation.execution_plan import ExecutionPlan, OperationType
 from core_engine.core.entities import PackageGraph
+
+URL_DEFANG_REGEX = re.compile(r'(?i)\b(?:https?://|www\.)[^\s()<>\[\]{}]+')
+
+
+def neutralize_tj_array(array: Array) -> tuple[bool, Array]:
+    """
+    Scans a TJ array for URL patterns and inserts zero-width space (\u200B)
+    to disrupt viewer client-side regex auto-linking while preserving visual appearance.
+    """
+    full_str = ""
+    char_map = []  # (item_index, offset_within_item)
+
+    for idx, item in enumerate(array):
+        if isinstance(item, (str, bytes, String)):
+            s = str(item)
+            for offset in range(len(s)):
+                char_map.append((idx, offset))
+            full_str += s
+
+    matches = list(URL_DEFANG_REGEX.finditer(full_str))
+    if not matches:
+        return False, array
+
+    new_items = list(array)
+    for m in reversed(matches):
+        prefix = m.group().lower()
+        prefix_len = 4 if prefix.startswith("www.") else (8 if prefix.startswith("https://") else 7)
+        insert_pos = m.start() + min(prefix_len, len(m.group()))
+        if insert_pos < len(char_map):
+            target_idx, target_offset = char_map[insert_pos]
+            target_item = new_items[target_idx]
+            s = str(target_item)
+            new_s = s[:target_offset] + "\u200b" + s[target_offset:]
+            new_items[target_idx] = String(new_s)
+        elif char_map:
+            last_idx = char_map[-1][0]
+            new_items[last_idx] = String(str(new_items[last_idx]) + "\u200b")
+
+    return True, Array(new_items)
+
+
+def neutralize_string_item(item) -> tuple[bool, any]:
+    """
+    Scans a literal string item from Tj, ', or \" operators for URL patterns
+    and inserts zero-width space (\u200B) to disrupt auto-linking.
+    """
+    if not isinstance(item, (str, bytes, String)):
+        return False, item
+
+    s = str(item)
+    matches = list(URL_DEFANG_REGEX.finditer(s))
+    if not matches:
+        return False, item
+
+    for m in reversed(matches):
+        prefix = m.group().lower()
+        prefix_len = 4 if prefix.startswith("www.") else (8 if prefix.startswith("https://") else 7)
+        insert_pos = m.start() + min(prefix_len, len(m.group()))
+        s = s[:insert_pos] + "\u200b" + s[insert_pos:]
+
+    return True, String(s)
 
 
 def disarm_font_stream_bytes(raw_bytes: bytes) -> tuple[bool, bytes]:
@@ -217,6 +282,60 @@ class PdfWriter:
         if self.pdf.docinfo:
             for key in list(self.pdf.docinfo.keys()):
                 del self.pdf.docinfo[key]
+
+        # 5. Clean up inert orphan Link annotations that have no action (/A) or destination (/Dest)
+        for page in self.pdf.pages:
+            if Name.Annots in page:
+                try:
+                    clean_annots = [
+                        a for a in page.Annots
+                        if not (isinstance(a, Dictionary) and a.get(Name.Subtype) == Name.Link and Name.A not in a and Name.Dest not in a)
+                    ]
+                    if len(clean_annots) == 0:
+                        del page.Annots
+                    elif len(clean_annots) < len(page.Annots):
+                        page.Annots = Array(clean_annots)
+                except Exception:
+                    pass
+
+        # 6. Neutralize plain-text URL strings in content streams (Technique 1: Zero-Width Space Disruption)
+        # Prevents client-side PDF viewer regexes (Acrobat/Chrome/Edge) from auto-linkifying plain text
+        for page in self.pdf.pages:
+            if Name.Contents not in page:
+                continue
+            try:
+                insts = list(parse_content_stream(page))
+                page_changed = False
+                for idx, (operands, op) in enumerate(insts):
+                    op_str = str(op)
+                    if op_str == "TJ":
+                        if operands and isinstance(operands[0], Array):
+                            ch, new_arr = neutralize_tj_array(operands[0])
+                            if ch:
+                                new_ops = list(operands)
+                                new_ops[0] = new_arr
+                                insts[idx] = ContentStreamInstruction(new_ops, op)
+                                page_changed = True
+                    elif op_str in ("Tj", "'"):
+                        if operands and len(operands) > 0:
+                            ch, new_str = neutralize_string_item(operands[0])
+                            if ch:
+                                new_ops = list(operands)
+                                new_ops[0] = new_str
+                                insts[idx] = ContentStreamInstruction(new_ops, op)
+                                page_changed = True
+                    elif op_str == '"':
+                        if operands and len(operands) >= 3:
+                            ch, new_str = neutralize_string_item(operands[2])
+                            if ch:
+                                new_ops = list(operands)
+                                new_ops[2] = new_str
+                                insts[idx] = ContentStreamInstruction(new_ops, op)
+                                page_changed = True
+                if page_changed:
+                    page.Contents = self.pdf.make_stream(unparse_content_stream(insts))
+            except Exception:
+                pass
 
     def write(self, output_path: str):
         """Saves the reconstructed PDF."""
