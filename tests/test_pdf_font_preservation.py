@@ -169,3 +169,73 @@ def test_acroform_autoaction_hardened(tmp_path):
         # Page AA should be removed
         assert pikepdf.Name.AA not in clean_pdf.pages[0]
 
+
+def test_url_content_stream_defanging_and_orphan_link_purge(tmp_path):
+    """
+    Test Technique 1: Content stream zero-width space injection breaks viewer auto-linking regexes,
+    and orphan link annotations (empty bounding boxes) are 100% purged.
+    """
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page()
+
+    # 1. Add interactive Link Annotation with malicious URI
+    link_annot = pikepdf.Dictionary(
+        Type=pikepdf.Name.Annot,
+        Subtype=pikepdf.Name.Link,
+        Rect=pikepdf.Array([100, 100, 250, 120]),
+        A=pikepdf.Dictionary(
+            S=pikepdf.Name.URI,
+            URI="http://malicious-phish.com/login"
+        )
+    )
+    page.Annots = pikepdf.Array([link_annot])
+
+    # 2. Add visible plain text in content stream (both Tj and TJ operators)
+    insts = [
+        pikepdf.ContentStreamInstruction(pikepdf._core._ObjectList([]), pikepdf.Operator("BT")),
+        pikepdf.ContentStreamInstruction(
+            pikepdf._core._ObjectList([pikepdf.String("Visit http://malicious-phish.com/login now")]),
+            pikepdf.Operator("Tj")
+        ),
+        pikepdf.ContentStreamInstruction(
+            pikepdf._core._ObjectList([pikepdf.Array(["www.", -5, "bank-portal", -5, ".com"])]),
+            pikepdf.Operator("TJ")
+        ),
+        pikepdf.ContentStreamInstruction(pikepdf._core._ObjectList([]), pikepdf.Operator("ET")),
+    ]
+    page.Contents = pdf.make_stream(pikepdf.unparse_content_stream(insts))
+
+    test_pdf = tmp_path / "url_test.pdf"
+    sanitized_pdf = tmp_path / "url_test_clean.pdf"
+    pdf.save(test_pdf)
+
+    # Sanitize
+    engine = PdfCDREngine()
+    report = engine.sanitize(str(test_pdf), str(sanitized_pdf))
+
+    with pikepdf.open(sanitized_pdf) as clean_pdf:
+        clean_page = clean_pdf.pages[0]
+
+        # Invariant 1: Orphan Link Annotation must be completely purged from page.Annots
+        assert pikepdf.Name.Annots not in clean_page, "Orphan link annotation box was not purged!"
+
+        # Invariant 2: Content stream must have zero-width space (\u200B) injected into URLs
+        clean_insts = pikepdf.parse_content_stream(clean_page)
+        tj_found_zwsp = False
+        t_j_found_zwsp = False
+
+        for operands, op in clean_insts:
+            if op == pikepdf.Operator("Tj"):
+                text_content = str(operands[0])
+                if "\u200b" in text_content and "http:" in text_content:
+                    tj_found_zwsp = True
+            elif op == pikepdf.Operator("TJ"):
+                for item in operands[0]:
+                    if isinstance(item, (str, bytes, pikepdf.String)):
+                        if "\u200b" in str(item):
+                            t_j_found_zwsp = True
+
+        assert tj_found_zwsp, "Zero-width space was not injected into Tj URL!"
+        assert t_j_found_zwsp, "Zero-width space was not injected into TJ array URL!"
+
+
