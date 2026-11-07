@@ -134,14 +134,14 @@
               {% elif sev == 'HIGH' %}<span style="color: #f97316;">&#9679; HIGH</span>
               {% elif sev == 'MEDIUM' %}<span style="color: #eab308;">&#9679; MEDIUM</span>
               {% elif sev == 'LOW' %}<span style="color: #3b82f6;">&#9679; LOW</span>
-              {% elif sev == 'INFO' %}<span style="color: #06b6d4;">&#9679; INFORMATIONAL</span>
+              {% elif sev == 'INFO' or sev == 'INFORMATIONAL' %}<span style="color: #06b6d4;">&#9679; INFORMATIONAL</span>
               {% else %}<span style="color: #8b5cf6;">&#9679; {{ sev|upper }}</span>
               {% endif %}
             </span>
             <span class="badge badge-neutral" style="font-size: 11px;">{{ count }} occurrence{% if count != 1 %}s{% endif %}</span>
           </div>
           <div style="height: 8px; background: rgba(255,255,255,0.06); border-radius: 6px; overflow: hidden;">
-            <div style="height: 100%; width: {{ [((count / (indicators|length or 1)) * 100)|round(1), 100]|min }}%; background: {% if sev == 'CRITICAL' %}#ef4444{% elif sev == 'HIGH' %}#f97316{% elif sev == 'MEDIUM' %}#eab308{% elif sev == 'LOW' %}#3b82f6{% elif sev == 'INFO' %}#06b6d4{% else %}#8b5cf6{% endif %}; border-radius: 6px;"></div>
+            <div style="height: 100%; width: {{ [((count / (indicators|length or 1)) * 100)|round(1), 100]|min }}%; background: {% if sev == 'CRITICAL' %}#ef4444{% elif sev == 'HIGH' %}#f97316{% elif sev == 'MEDIUM' %}#eab308{% elif sev == 'LOW' %}#3b82f6{% elif sev == 'INFO' or sev == 'INFORMATIONAL' %}#06b6d4{% else %}#8b5cf6{% endif %}; border-radius: 6px;"></div>
           </div>
         </div>
         {% endfor %}

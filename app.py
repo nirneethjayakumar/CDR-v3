@@ -327,7 +327,7 @@ def ioc_dashboard():
 
     # Category distribution breakdown for Chart.js / Visualization
     cat_counts = Counter(ind["ioc_type"] for ind in indicators)
-    sev_counts = Counter(ind["highest_severity"] or "INFO" for ind in indicators)
+    sev_counts = Counter((ind["highest_severity"] or "INFORMATIONAL").upper() for ind in indicators)
     rep_counts = Counter(ind["reputation_status"] or "UNKNOWN" for ind in indicators)
 
     return render_template(
@@ -813,15 +813,15 @@ def evaluation():
         for s in scans:
             det = get_user_detections(db, s["id"], current_user.id)
 
-            found = sum(1 for d in det if d["action"] == "FOUND")
-            removed = sum(1 for d in det if d["action"] == "REMOVED")
-            total_objects = found + removed
+            removed = sum(1 for d in det if d["action"] in ("REMOVED", "DISARMED", "REWRITTEN", "Sanitized"))
+            residual = sum(1 for d in det if d["action"] in ("Observed", "Preserved", "FOUND", "Informational"))
+            total_objects = len(det)
 
             before = total_objects
-            after = found
+            after = residual
             cdr = removed
 
-            effectiveness = round((removed / total_objects) * 100, 2) if total_objects else 0
+            effectiveness = round((removed / total_objects) * 100, 2) if total_objects else 100.0
             ioc = sum(1 for d in det if d["item"] in ("Domain", "External IP"))
 
             verdict = (
@@ -839,7 +839,7 @@ def evaluation():
                 "cdr": cdr,
                 "effectiveness": effectiveness,
                 "removed": removed,
-                "found": found,
+                "found": total_objects,
                 "ioc": ioc,
                 "risk": s["risk_level"],
                 "verdict": verdict,
@@ -876,13 +876,13 @@ def decline():
         for s in scans_sorted:
             det = get_user_detections(db, s["id"], current_user.id)
 
-            f = sum(1 for d in det if d["action"] == "FOUND")
-            r = sum(1 for d in det if d["action"] == "REMOVED")
-            total = f + r
+            r = sum(1 for d in det if d["action"] in ("REMOVED", "DISARMED", "REWRITTEN", "Sanitized"))
+            residual = sum(1 for d in det if d["action"] in ("Observed", "Preserved", "FOUND", "Informational"))
+            total = len(det)
 
             before.append(total)
-            after.append(f)
-            found.append(f)
+            after.append(residual)
+            found.append(total)
             removed.append(r)
     finally:
         db.close()
@@ -890,7 +890,7 @@ def decline():
     user_graph_dir = get_user_graph_dir(current_user.id)
     generate_decline_graphs(before, after, found, removed, user_graph_dir)
 
-    return render_template("decline.html", active_nav="decline")
+    return render_template("decline.html", active_nav="decline", ts=int(datetime.now().timestamp()))
 
 
 @app.route("/graphs/<path:filename>")
@@ -901,7 +901,7 @@ def graphs(filename: str):
     if not file_path.is_file():
         # Fallback to default empty graph if not yet generated
         generate_decline_graphs([], [], [], [], user_graph_dir)
-    return send_file(file_path)
+    return send_file(file_path, max_age=0)
 
 
 def generate_decline_graphs(before, after, found, removed, output_dir: Path):
@@ -911,8 +911,8 @@ def generate_decline_graphs(before, after, found, removed, output_dir: Path):
 
     # FIGURE 1: Attack Surface Reduction
     fig1, ax1 = plt.subplots(figsize=(9, 5.4), dpi=300)
-    ax1.plot(x1, before, label="Total Threat Objects (Before CDR)", color="red", marker="o" if len(before) < 15 else "")
-    ax1.plot(x1, after, label="Residual Indicators (Non-Executable)", color="green", marker="s" if len(after) < 15 else "")
+    ax1.plot(x1, before, label="Total Threat Objects (Before CDR)", color="red", linewidth=2.0, marker="o" if len(before) < 15 else "")
+    ax1.plot(x1, after, label="Residual Indicators (Non-Executable)", color="green", linewidth=1.8, marker="s" if len(after) < 15 else "")
 
     ax1.set_xlabel("Scan Index (Sequentially Processed Files)")
     ax1.set_ylabel("Number of Threat Objects")
@@ -933,8 +933,8 @@ def generate_decline_graphs(before, after, found, removed, output_dir: Path):
 
     # FIGURE 2: Threat Detection vs Neutralization
     fig2, ax2 = plt.subplots(figsize=(9, 5.4), dpi=300)
-    ax2.plot(x2, found, label="Threats Detected", color="orange", marker="o" if len(found) < 15 else "")
-    ax2.plot(x2, removed, label="Threats Removed", color="cyan", marker="s" if len(removed) < 15 else "")
+    ax2.plot(x2, found, label="Threats Detected", color="#e67e22", linewidth=2.4, linestyle="-", marker="o" if len(found) < 15 else "", alpha=0.9)
+    ax2.plot(x2, removed, label="Threats Removed", color="#00bcd4", linewidth=1.8, linestyle="--", marker="s" if len(removed) < 15 else "", alpha=0.95)
 
     ax2.set_xlabel("Scan Index (Sequentially Processed Files)")
     ax2.set_ylabel("Count of Threat Indicators")
@@ -979,17 +979,17 @@ def download_evaluation():
         for s in scans:
             det = det_map.get(s["id"], [])
 
-            found = sum(1 for d in det if d["action"] == "FOUND")
-            removed = sum(1 for d in det if d["action"] == "REMOVED")
-            total = found + removed
+            removed = sum(1 for d in det if d["action"] in ("REMOVED", "DISARMED", "REWRITTEN", "Sanitized"))
+            residual = sum(1 for d in det if d["action"] in ("Observed", "Preserved", "FOUND", "Informational"))
+            total = len(det)
 
-            effectiveness = round((removed / total) * 100, 2) if total else 0
+            effectiveness = round((removed / total) * 100, 2) if total else 100.0
             ioc = sum(1 for d in det if d["item"] in ("Domain", "External IP"))
 
             alpha = 2
             beta = 1
             tau = 10
-            R = (alpha * found) + (beta * ioc)
+            R = (alpha * residual) + (beta * ioc)
 
             risk_class = "LOW" if R < tau else "HIGH"
             decision = "TRUSTED" if risk_class == "LOW" else "BLOCKED"
@@ -999,7 +999,7 @@ def download_evaluation():
                 s["original_filename"],
                 os.path.splitext(s["original_filename"])[1].upper(),
                 str(total),
-                str(found),
+                str(residual),
                 str(removed),
                 str(effectiveness),
                 str(ioc),

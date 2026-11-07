@@ -22,7 +22,7 @@
     </a>
   </div>
   <div class="card-body">
-    <img src="{{ url_for('graphs', filename='attack_surface_decline.png') }}"
+    <img src="{{ url_for('graphs', filename='attack_surface_decline.png') }}{% if ts %}?t={{ ts }}{% endif %}"
          alt="Line chart showing total threat objects declining toward residual non-executable indicators across scans"
          style="width:100%; max-width:900px; display:block; margin:0 auto; border:1px solid var(--surface-200); border-radius: var(--radius-md);">
     <hr class="divider">
@@ -48,7 +48,7 @@
     </a>
   </div>
   <div class="card-body">
-    <img src="{{ url_for('graphs', filename='threat_neutralization.png') }}"
+    <img src="{{ url_for('graphs', filename='threat_neutralization.png') }}{% if ts %}?t={{ ts }}{% endif %}"
          alt="Line chart comparing detected threats against neutralized threats across scans"
          style="width:100%; max-width:900px; display:block; margin:0 auto; border:1px solid var(--surface-200); border-radius: var(--radius-md);">
     <hr class="divider">

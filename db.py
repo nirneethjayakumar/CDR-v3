@@ -971,8 +971,8 @@ def get_ioc_analytics_summary(db, user_id: int, filters: Optional[dict[str, Any]
             base_where += " AND d.item = ?"
             params.append(filters["ioc_type"])
         if filters.get("severity"):
-            base_where += " AND d.severity = ?"
-            params.append(filters["severity"])
+            base_where += " AND UPPER(d.severity) = ?"
+            params.append(filters["severity"].upper())
         if filters.get("doc_type"):
             base_where += " AND s.detected_type = ?"
             params.append(filters["doc_type"])
@@ -1020,8 +1020,8 @@ def get_ioc_frequency_list(db, user_id: int, filters: Optional[dict[str, Any]] =
             base_where += " AND d.item = ?"
             params.append(filters["ioc_type"])
         if filters.get("severity"):
-            base_where += " AND d.severity = ?"
-            params.append(filters["severity"])
+            base_where += " AND UPPER(d.severity) = ?"
+            params.append(filters["severity"].upper())
         if filters.get("doc_type"):
             base_where += " AND s.detected_type = ?"
             params.append(filters["doc_type"])
@@ -1041,7 +1041,24 @@ def get_ioc_frequency_list(db, user_id: int, filters: Optional[dict[str, Any]] =
             COUNT(DISTINCT s.id) as document_count,
             MAX(s.scanned_at) as last_seen,
             MIN(s.scanned_at) as first_seen,
-            MAX(d.severity) as highest_severity,
+            CASE MAX(
+                CASE
+                    WHEN UPPER(d.severity) = 'CRITICAL' THEN 5
+                    WHEN UPPER(s.risk_level) = 'CRITICAL' AND UPPER(COALESCE(d.severity, '')) != 'INFORMATIONAL' AND d.item IN ('External URL', 'Domain', 'External IP', 'URI', 'IP', 'Payload Hash') THEN 5
+                    WHEN UPPER(d.severity) = 'HIGH' THEN 4
+                    WHEN UPPER(s.risk_level) = 'HIGH' AND UPPER(COALESCE(d.severity, '')) != 'INFORMATIONAL' AND d.item IN ('External URL', 'Domain', 'External IP', 'URI', 'IP', 'Payload Hash') THEN 4
+                    WHEN UPPER(d.severity) = 'MEDIUM' THEN 3
+                    WHEN UPPER(s.risk_level) = 'MEDIUM' AND UPPER(COALESCE(d.severity, '')) != 'INFORMATIONAL' AND d.item IN ('External URL', 'Domain', 'External IP', 'URI', 'IP', 'Payload Hash') THEN 3
+                    WHEN UPPER(d.severity) = 'LOW' THEN 2
+                    ELSE 1
+                END
+            )
+                WHEN 5 THEN 'CRITICAL'
+                WHEN 4 THEN 'HIGH'
+                WHEN 3 THEN 'MEDIUM'
+                WHEN 2 THEN 'LOW'
+                ELSE 'INFORMATIONAL'
+            END as highest_severity,
             MAX(d.category) as primary_category,
             MAX(CASE 
                 WHEN d.action IN ('Removed', 'REMOVED') THEN 'Removed'

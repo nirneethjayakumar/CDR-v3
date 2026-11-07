@@ -200,8 +200,8 @@ def extract_domains(urls: set[str]) -> set[str]:
     return {urlparse(u).hostname for u in urls if urlparse(u).hostname and "." in urlparse(u).hostname}
 
 
-def classify_ioc(ioc_value: str, location: str) -> tuple[str, str, str]:
-    """Determine Context, Risk, and Decision for an IOC based on value and location."""
+def classify_ioc(ioc_value: str, location: str, doc_score: int = 0) -> tuple[str, str, str]:
+    """Determine Context, Risk, and Decision for an IOC based on value, location, and document context."""
     val_lower = ioc_value.lower()
     
     # 1. Structural / Metadata indicators
@@ -210,14 +210,33 @@ def classify_ioc(ioc_value: str, location: str) -> tuple[str, str, str]:
         'schemas.openxmlformats.org', 'schemas.microsoft.com', 'xml.org'
     ]
     if any(ns in val_lower for ns in known_namespaces):
-        return "Metadata/Structural Namespace", "Informational", "Preserved"
+        return "Metadata/Structural Namespace", "INFORMATIONAL", "Preserved"
     
-    # 2. Actionable external resources
+    # 2. Critical payload indicators: executable, script, or dynamic payload URLs
+    suspicious_exts = (
+        '.exe', '.dll', '.bin', '.hta', '.ps1', '.vbs', '.js',
+        '.bat', '.cmd', '.scr', '.msi', '.docm', '.dotm', '.xlsm'
+    )
+    if any(val_lower.endswith(ext) or (ext + "?" in val_lower) or (ext + "/" in val_lower) for ext in suspicious_exts):
+        return f"Malicious Payload Reference ({location})", "CRITICAL", "Removed"
+
+    # 3. Direct IP addresses in URLs (common C2 callback pattern)
+    import re
+    if re.search(r'https?://\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}', val_lower):
+        return f"Direct IP Resource ({location})", "HIGH", "Removed"
+
+    # 4. Actionable resources outside passive extraction
     if location not in ["PDF Binary", "OOXML Binary", "Binary Extraction", "OOXML Relationship"]:
-        return f"Actionable Resource ({location})", "Medium", "Removed"
-        
-    # 3. Default Regex Extraction
-    return "Regex Extraction", "Low", "Observed"
+        return f"Actionable Resource ({location})", "HIGH" if doc_score >= 50 else "MEDIUM", "Removed"
+
+    # 5. Extraction from malicious or suspicious document
+    if doc_score >= 100:
+        return f"Malware Vector ({location})", "HIGH", "Observed"
+    elif doc_score >= 50:
+        return f"Suspicious Vector ({location})", "MEDIUM", "Observed"
+
+    # 6. Default Regex Extraction in benign document
+    return "Regex Extraction", "LOW", "Observed"
 
 
 # ================= REPORT =================
@@ -229,15 +248,16 @@ class CDRReport:
         self.group_id = str(uuid.uuid4())
 
     def observe_ioc(self, item: str, location: str, reason: str):
-        context, risk, decision = classify_ioc(str(reason), location)
+        context, risk, decision = classify_ioc(str(reason), location, self.total_score)
         
         s = 0
-        if risk == "Medium":
+        risk_upper = risk.upper()
+        if risk_upper == "MEDIUM":
             s = 10
-        elif risk == "High" or risk == "Critical":
+        elif risk_upper in ("HIGH", "CRITICAL"):
             s = 50
             
-        if decision not in ("Preserved", "Observed", "Informational"):
+        if decision not in ("Preserved", "Observed", "Informational", "INFORMATIONAL"):
             self.total_score += s
 
         self.db.execute("""
