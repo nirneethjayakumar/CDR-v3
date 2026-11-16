@@ -74,6 +74,7 @@ class ScanResult:
     risk_level: str | None = None
     detections: Sequence[DetectionRecord] = field(default_factory=tuple)
     error_message: str | None = None
+    is_quarantined: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -235,12 +236,20 @@ class ScanCoordinator:
             except Exception as container_err:
                 msg = str(container_err)
                 dur = int((time.perf_counter() - t0) * 1000)
-                record_stage_end(db, st_id, status="FAILED", error_message=msg, duration_ms=dur)
-                update_scan_lifecycle(db, scan_id, status="FAILED", current_stage="CONTAINER_INTEGRITY", error_message=msg, duration_ms=dur)
-                db.commit()
-                log_audit_event("CONTAINER_INTEGRITY", "CORRUPT_OR_BOMB", scan_id=scan_id, user_id=user_id, execution_time_ms=dur, severity="CRITICAL", status="FAILED", exception_details=msg, ip_address=ip_address, db=db)
+                record_stage_end(db, st_id, status="COMPLETED", error_message=msg, duration_ms=dur)
+                res = self._handle_quarantined_threat(
+                    db=db,
+                    scan_id=scan_id,
+                    input_path=input_path,
+                    sha256=sha256 or "",
+                    detected={"category": detected_category},
+                    user_id=user_id,
+                    original_filename=orig_name,
+                    error_msg=msg,
+                    ip_address=ip_address,
+                )
                 self._delete_uploaded_file(input_path)
-                return ScanResult(success=False, scan_id=scan_id, input_path=input_path, file_category=detected_category, error_message=msg)
+                return res
 
             dur_ci = int((time.perf_counter() - t0) * 1000)
             record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_ci)
@@ -352,9 +361,10 @@ class ScanCoordinator:
             if result.success:
                 record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_san)
                 tot_dur = int((time.perf_counter() - scan_start_time) * 1000)
-                update_scan_lifecycle(db, scan_id, status="COMPLETED", current_stage="COMPLETED", duration_ms=tot_dur)
+                stage_name = "QUARANTINED" if getattr(result, "is_quarantined", False) else "COMPLETED"
+                update_scan_lifecycle(db, scan_id, status="COMPLETED", current_stage=stage_name, duration_ms=tot_dur)
                 db.commit()
-                log_audit_event("SCAN_LIFECYCLE", "SCAN_COMPLETED", scan_id=scan_id, user_id=user_id, execution_time_ms=tot_dur, status="SUCCESS", metadata={"risk_level": result.risk_level, "sha256": result.sha256}, ip_address=ip_address, db=db)
+                log_audit_event("SCAN_LIFECYCLE", "SCAN_COMPLETED", scan_id=scan_id, user_id=user_id, execution_time_ms=tot_dur, status="SUCCESS", metadata={"risk_level": result.risk_level, "sha256": result.sha256, "is_quarantined": getattr(result, "is_quarantined", False)}, ip_address=ip_address, db=db)
             else:
                 record_stage_end(db, st_id, status="FAILED", error_message=result.error_message, duration_ms=dur_san)
                 tot_dur = int((time.perf_counter() - scan_start_time) * 1000)
@@ -406,14 +416,34 @@ class ScanCoordinator:
             pdf_report = sanitize_pdf_with_report(input_path=input_path, output_path=output_path, user_id=user_id)
             output_path = pdf_report.output_path
         except Exception as exc:
-            msg = f"PDF sanitization failed for '{input_path}': {exc}"
-            logger.exception(msg)
-            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
+            msg = str(exc)
+            logger.warning("PDF sanitization intercept/fault for '%s': %s", input_path, msg)
+            return self._handle_quarantined_threat(
+                db=db,
+                scan_id=scan_id,
+                input_path=input_path,
+                sha256=sha256,
+                detected=detected,
+                user_id=user_id,
+                original_filename=orig_name,
+                error_msg=msg,
+                ip_address=ip_address,
+            )
 
         if not output_path or not os.path.isfile(output_path):
             msg = f"PDF sanitizer did not produce an output file for '{input_path}'."
-            logger.error(msg)
-            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
+            logger.warning(msg)
+            return self._handle_quarantined_threat(
+                db=db,
+                scan_id=scan_id,
+                input_path=input_path,
+                sha256=sha256,
+                detected=detected,
+                user_id=user_id,
+                original_filename=orig_name,
+                error_msg=msg,
+                ip_address=ip_address,
+            )
 
         total_score = 0
         risk_level = "PENDING"
@@ -491,14 +521,34 @@ class ScanCoordinator:
             ooxml_report = sanitize_ppt_ooxml_with_report(input_path=input_path, output_path=output_path, user_id=user_id)
             output_path = ooxml_report.output_path
         except Exception as exc:
-            msg = f"OOXML sanitization failed for '{input_path}': {exc}"
-            logger.exception(msg)
-            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
+            msg = str(exc)
+            logger.warning("OOXML sanitization intercept/fault for '%s': %s", input_path, msg)
+            return self._handle_quarantined_threat(
+                db=db,
+                scan_id=scan_id,
+                input_path=input_path,
+                sha256=sha256,
+                detected=detected,
+                user_id=user_id,
+                original_filename=orig_name,
+                error_msg=msg,
+                ip_address=ip_address,
+            )
 
         if not output_path or not os.path.isfile(output_path):
             msg = f"OOXML sanitizer did not produce an output file for '{input_path}'."
-            logger.error(msg)
-            return ScanResult(success=False, scan_id=scan_id, input_path=input_path, sha256=sha256, file_category=detected["category"], error_message=msg)
+            logger.warning(msg)
+            return self._handle_quarantined_threat(
+                db=db,
+                scan_id=scan_id,
+                input_path=input_path,
+                sha256=sha256,
+                detected=detected,
+                user_id=user_id,
+                original_filename=orig_name,
+                error_msg=msg,
+                ip_address=ip_address,
+            )
 
         total_score = 0
         risk_level = "PENDING"
@@ -553,6 +603,125 @@ class ScanCoordinator:
 
         scan_row = self._find_scan_by_id(db, scan_id)
         return self._build_result_from_scan_row(db, scan_row=scan_row, output_path=output_path)
+
+    def _handle_quarantined_threat(
+        self,
+        db,
+        scan_id: int,
+        input_path: str,
+        sha256: str,
+        detected: dict,
+        user_id: int,
+        original_filename: str,
+        error_msg: str,
+        ip_address: str | None = None,
+    ) -> ScanResult:
+        """
+        Records a malicious/malformed/exploit document as QUARANTINED / BLOCKED
+        with High Risk instead of leaving it as an unhandled failure with 'None Detected'.
+        """
+        err_lower = error_msg.lower()
+        if "obfuscation" in err_lower or "hex-escaped" in err_lower or "differential evasion" in err_lower:
+            item = "Parser Differential Evasion"
+            action = "Quarantined / Blocked"
+            threat_id = "PDF_TOKEN_OBFUSCATION_EVASION"
+            category = "EVASION_EXPLOIT"
+            score = 100
+        elif "bomb" in err_lower or "flate" in err_lower or "ratio" in err_lower or "compression" in err_lower:
+            item = "Decompression Bomb"
+            action = "Quarantined / Blocked"
+            threat_id = "DECOMPRESSION_BOMB_EXPLOIT"
+            category = "DENIAL_OF_SERVICE"
+            score = 100
+        elif "no /kids array" in err_lower or "kids array" in err_lower or "page tree" in err_lower or "pages tree" in err_lower:
+            item = "Malformed Page Tree (Anti-Analysis)"
+            action = "Quarantined / Blocked"
+            threat_id = "PDF_MALFORMED_CATALOG_EXPLOIT"
+            category = "PARSER_CRASH_EXPLOIT"
+            score = 100
+        elif "xobject" in err_lower and ("depth" in err_lower or "cycle" in err_lower or "nesting" in err_lower):
+            item = "XObject Excessive Nesting Recursion"
+            action = "Quarantined / Blocked"
+            threat_id = "PDF_XOBJECT_RECURSION"
+            category = "DENIAL_OF_SERVICE"
+            score = 100
+        elif "xml" in err_lower and ("entity" in err_lower or "nesting" in err_lower or "quadratic" in err_lower):
+            item = "XML Pre-Parser Vulnerability"
+            action = "Quarantined / Blocked"
+            threat_id = "OOXML_XML_EXPLOIT"
+            category = "PARSER_EXPLOIT"
+            score = 100
+        elif "cfbf" in err_lower or "rtf" in err_lower or "legacy" in err_lower:
+            item = "Masquerading Binary Payload"
+            action = "Quarantined / Blocked"
+            threat_id = "LEGACY_BINARY_QUARANTINE"
+            category = "FORMAT_SPOOFING"
+            score = 90
+        else:
+            item = "Malformed Exploit Container"
+            action = "Quarantined / Blocked"
+            threat_id = "MALFORMED_CONTAINER_EXPLOIT"
+            category = "CONTAINER_CORRUPTION"
+            score = 90
+
+        # Insert detection record so dashboard and views properly report the threat
+        db.execute(
+            """
+            INSERT INTO detections (
+                scan_id, item, location, reason, score, action,
+                group_id, category, severity, threat_id
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                scan_id,
+                item,
+                "Document Structure",
+                error_msg,
+                score,
+                action,
+                None,
+                category,
+                "CRITICAL",
+                threat_id,
+            ),
+        )
+
+        # Update the scan record to HIGH risk and COMPLETED (quarantined)
+        db.execute(
+            """
+            UPDATE scans
+            SET total_score = ?,
+                risk_level = 'HIGH',
+                status = 'COMPLETED',
+                current_stage = 'QUARANTINED',
+                error_message = ?,
+                sanitized_filename = 'QUARANTINED',
+                output_path = '',
+                sha256 = COALESCE(sha256, ?)
+            WHERE id = ?
+            """,
+            (score, error_msg, sha256, scan_id),
+        )
+        db.commit()
+
+        log_audit_event(
+            stage="SECURITY_TRIAGE",
+            operation="DOCUMENT_QUARANTINED",
+            scan_id=scan_id,
+            user_id=user_id,
+            severity="CRITICAL",
+            status="SUCCESS",
+            metadata={"threat_item": item, "reason": error_msg, "sha256": sha256},
+            ip_address=ip_address,
+            db=db,
+        )
+
+        scan_row = self._find_scan_by_id(db, scan_id)
+        res = self._build_result_from_scan_row(db, scan_row=scan_row, output_path="")
+        res.is_quarantined = True
+        res.error_message = error_msg
+        return res
 
 
 

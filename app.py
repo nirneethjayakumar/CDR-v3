@@ -583,6 +583,9 @@ def view_original(scan_id: int, scan_row=None):
 @user_scan_required
 def view_sanitized(scan_id: int, scan_row=None):
     path = scan_row["output_path"]
+    if not path or not os.path.isfile(path):
+        flash("This document was quarantined and blocked; no sanitized preview is available.", "warning")
+        return redirect(url_for("scan_detail", scan_id=scan_id))
     return send_file(path, mimetype="application/pdf")
 
 
@@ -593,6 +596,10 @@ def view_sanitized(scan_id: int, scan_row=None):
 @login_required
 @user_scan_required
 def split_view(scan_id: int, scan_row=None):
+    path = scan_row["output_path"]
+    if not path or not os.path.isfile(path):
+        flash("This document was quarantined and blocked; no sanitized split view is available.", "warning")
+        return redirect(url_for("scan_detail", scan_id=scan_id))
     return render_template("split.html", scan=scan_row)
 
 
@@ -723,6 +730,9 @@ def upload_ppt():
 @user_scan_required
 def download(scan_id: int, scan_row=None):
     path = scan_row["output_path"]
+    if not path or not os.path.isfile(path):
+        flash("This document was quarantined and blocked; no sanitized file was generated.", "warning")
+        return redirect(url_for("dashboard"))
     return send_file(
         path,
         as_attachment=True,

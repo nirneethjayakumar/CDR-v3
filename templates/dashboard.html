@@ -226,7 +226,9 @@
             </td>
             <td class="cell-mono">{{ r.scanned_at|to_ist }}</td>
             <td>
-              {% if r.original_filename.lower().endswith('.pdf') %}
+              {% if r.action and 'Quarantined' in r.action %}
+              <span class="badge badge-critical" style="font-size: 11px; padding: 4px 8px;">Threat Blocked</span>
+              {% elif r.original_filename.lower().endswith('.pdf') %}
               <div style="display: flex; gap: 4px;">
                 <a class="btn btn-sm btn-secondary" href="{{ url_for('split_view', scan_id=r.sno) }}">Split View</a>
                 <a class="btn btn-sm btn-secondary" href="{{ url_for('download', scan_id=r.sno) }}" download>Download</a>

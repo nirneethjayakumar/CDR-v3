@@ -10,10 +10,14 @@
     <div class="subtitle">Forensic scan report &middot; Scan ID {{ scan.id }}</div>
   </div>
   <div class="page-actions" style="display: flex; gap: var(--sp-2); align-items: center;">
-    {% if scan.original_filename.lower().endswith('.pdf') %}
-      <a class="btn btn-secondary" href="{{ url_for('split_view', scan_id=scan.id) }}">Open Split View</a>
+    {% if scan.output_path and scan.sanitized_filename != 'QUARANTINED' %}
+      {% if scan.original_filename.lower().endswith('.pdf') %}
+        <a class="btn btn-secondary" href="{{ url_for('split_view', scan_id=scan.id) }}">Open Split View</a>
+      {% else %}
+        <a class="btn btn-secondary" href="{{ url_for('download', scan_id=scan.id) }}">Download Sanitized File</a>
+      {% endif %}
     {% else %}
-      <a class="btn btn-secondary" href="{{ url_for('download', scan_id=scan.id) }}">Download Sanitized File</a>
+      <span class="badge badge-critical" style="padding: 6px 12px; font-weight: 600;">Threat Quarantined & Blocked</span>
     {% endif %}
     {% if scan.provenance_json %}
       <a class="btn btn-secondary" href="{{ url_for('download_provenance', scan_id=scan.id) }}">Download JSON Provenance</a>

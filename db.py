@@ -517,8 +517,10 @@ def get_user_cdr_logs(db, user_id: int) -> list[CDRLogRow]:
                 threat_found_str = top_item
             primary_threat = threat_found_str
 
-            actions = {d["action"] for d in detections}
-            if "REMOVED" in actions:
+            actions = {str(d["action"] or "").upper() for d in detections}
+            if any("QUARANTINE" in a or "BLOCK" in a for a in actions):
+                action_str = "Quarantined / Blocked"
+            elif "REMOVED" in actions:
                 action_str = "Removed"
             elif "DISARMED" in actions:
                 action_str = "Disarmed"

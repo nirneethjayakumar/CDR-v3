@@ -177,35 +177,39 @@ class PdfGraphBuilder:
             # 1. Cycle Detection
             if node_id in ancestor_path:
                 cycle_id = f"{node_id}::Cycle"
-                self.graph.add_generic_node(
-                    cycle_id,
-                    {
-                        "type": GraphNodeType.PDF_DICTIONARY.value,
-                        "key": "xobject_cycle_detected",
-                        "obj": xobj,
-                        "parent_dict": xobjects,
-                        "parent_key": xname,
-                        "depth": current_depth,
-                    }
-                )
-                self.graph.add_edge(parent_id, cycle_id, EdgeType.PDF_REFERENCE)
+                if cycle_id not in self.graph.generic_nodes:
+                    self.graph.add_generic_node(
+                        cycle_id,
+                        {
+                            "type": GraphNodeType.PDF_DICTIONARY.value,
+                            "key": "xobject_cycle_detected",
+                            "obj": xobj,
+                            "parent_dict": xobjects,
+                            "parent_key": xname,
+                            "depth": current_depth,
+                        }
+                    )
+                if (parent_id, cycle_id, EdgeType.PDF_REFERENCE) not in self.graph._edge_keys:
+                    self.graph.add_edge(parent_id, cycle_id, EdgeType.PDF_REFERENCE)
                 continue
 
             # 2. Maximum Depth Ceiling
             if current_depth > MAX_PDF_XOBJECT_NESTING_DEPTH:
                 depth_id = f"{node_id}::DepthExceeded"
-                self.graph.add_generic_node(
-                    depth_id,
-                    {
-                        "type": GraphNodeType.PDF_DICTIONARY.value,
-                        "key": "xobject_depth_exceeded",
-                        "obj": xobj,
-                        "parent_dict": xobjects,
-                        "parent_key": xname,
-                        "depth": current_depth,
-                    }
-                )
-                self.graph.add_edge(parent_id, depth_id, EdgeType.PDF_REFERENCE)
+                if depth_id not in self.graph.generic_nodes:
+                    self.graph.add_generic_node(
+                        depth_id,
+                        {
+                            "type": GraphNodeType.PDF_DICTIONARY.value,
+                            "key": "xobject_depth_exceeded",
+                            "obj": xobj,
+                            "parent_dict": xobjects,
+                            "parent_key": xname,
+                            "depth": current_depth,
+                        }
+                    )
+                if (parent_id, depth_id, EdgeType.PDF_REFERENCE) not in self.graph._edge_keys:
+                    self.graph.add_edge(parent_id, depth_id, EdgeType.PDF_REFERENCE)
                 continue
 
             already_visited = node_id in self._visited_xobjects
@@ -213,17 +217,19 @@ class PdfGraphBuilder:
 
             # Check if Form XObject (/Subtype /Form)
             if Name.Subtype in xobj and xobj.Subtype == Name.Form:
-                self.graph.add_generic_node(
-                    node_id,
-                    {
-                        "type": GraphNodeType.PDF_DICTIONARY.value,
-                        "obj": xobj,
-                        "parent_dict": xobjects,
-                        "parent_key": xname,
-                        "depth": current_depth,
-                    }
-                )
-                self.graph.add_edge(parent_id, node_id, EdgeType.PDF_REFERENCE)
+                if node_id not in self.graph.generic_nodes:
+                    self.graph.add_generic_node(
+                        node_id,
+                        {
+                            "type": GraphNodeType.PDF_DICTIONARY.value,
+                            "obj": xobj,
+                            "parent_dict": xobjects,
+                            "parent_key": xname,
+                            "depth": current_depth,
+                        }
+                    )
+                if (parent_id, node_id, EdgeType.PDF_REFERENCE) not in self.graph._edge_keys:
+                    self.graph.add_edge(parent_id, node_id, EdgeType.PDF_REFERENCE)
 
                 if not already_visited and Name.Resources in xobj:
                     sub_res = xobj.Resources
