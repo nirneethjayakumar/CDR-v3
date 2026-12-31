@@ -8,11 +8,15 @@ deletion/clearing, and research evaluation analytics.
 
 from __future__ import annotations
 
+import csv
+import io
 import logging
 import os
+import secrets
 from collections import Counter
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 
 import matplotlib
 matplotlib.use("Agg")
@@ -88,10 +92,57 @@ logger = logging.getLogger(__name__)
 configure_structured_logging()
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "cdr-secret-key-change-in-production-v3")
+_secret_key = os.environ.get("SECRET_KEY", "").strip()
+if not _secret_key:
+    if os.environ.get("CDR_ENV", "").lower() == "production" or os.environ.get("CDR_REQUIRE_SECRET_KEY") == "1":
+        raise RuntimeError("SECRET_KEY environment variable must be set in production mode.")
+    _secret_key = secrets.token_hex(32)
+    logger.warning(
+        "SECRET_KEY is not set; generated an ephemeral session key for this process. "
+        "Set SECRET_KEY in the environment for persistent multi-worker sessions."
+    )
+app.secret_key = _secret_key
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024  # 50 MB payload cap
 app.config["REMEMBER_COOKIE_DURATION"] = timedelta(days=30)
 app.config["REMEMBER_COOKIE_REFRESH_EACH_REQUEST"] = True
+_secure_cookies = os.environ.get("SESSION_COOKIE_SECURE", "0") == "1"
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = _secure_cookies
+app.config["REMEMBER_COOKIE_HTTPONLY"] = True
+app.config["REMEMBER_COOKIE_SAMESITE"] = "Lax"
+app.config["REMEMBER_COOKIE_SECURE"] = os.environ.get("REMEMBER_COOKIE_SECURE", "1" if _secure_cookies else "0") == "1"
+
+
+def _is_safe_redirect_url(target: str | None) -> bool:
+    """Allow only relative same-origin redirect paths (prevents open redirects)."""
+    if not target:
+        return False
+    parsed = urlparse(target)
+    return not parsed.scheme and not parsed.netloc and target.startswith("/") and not target.startswith("//")
+
+
+def _csv_safe_cell(value: object) -> str:
+    """Neutralize spreadsheet formula injection prefixes for CSV exports."""
+    if value is None:
+        return ""
+    s = str(value)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
+@app.after_request
+def _apply_security_headers(response: Response) -> Response:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; font-src 'self'; object-src 'self'; frame-ancestors 'self'; base-uri 'self'",
+    )
+    return response
 
 login_manager = LoginManager()
 login_manager.init_app(app)
@@ -137,7 +188,50 @@ def format_to_ist(ts_val) -> str:
 # ======================================================
 db_path = get_base_dir() / "db" / "cdr.db"
 init_db(db_path)
-sweep_orphaned_temp_files(get_base_dir() / "upload", max_age_seconds=3600)
+_users_root = get_base_dir() / "users"
+if _users_root.is_dir():
+    for _user_uploads in _users_root.glob("user_*/uploads"):
+        sweep_orphaned_temp_files(_user_uploads, max_age_seconds=3600)
+
+
+# ======================================================
+# HEALTH & READINESS PROBES (UNAUTHENTICATED, UNTHROTTLED)
+# ======================================================
+@app.route("/healthz", methods=["GET"])
+def healthz():
+    """Liveness probe: confirms the web process is alive and serving HTTP."""
+    return {"status": "ok", "service": "cdr-web"}, 200
+
+
+@app.route("/readyz", methods=["GET"])
+def readyz():
+    """Readiness probe: verifies database connectivity and optional broker availability."""
+    checks: dict[str, str] = {}
+    healthy = True
+
+    try:
+        db = get_db()
+        try:
+            db.execute("SELECT 1").fetchone()
+        finally:
+            db.close()
+        checks["database"] = "ok"
+    except Exception as exc:
+        logger.error("Readiness database check failed: %s", exc)
+        checks["database"] = "error"
+        healthy = False
+
+    if os.environ.get("USE_RABBITMQ_WORKERS") == "1":
+        if scan_coordinator.queue_manager.is_available():
+            checks["rabbitmq"] = "ok"
+        else:
+            checks["rabbitmq"] = "unavailable"
+            healthy = False
+    else:
+        checks["rabbitmq"] = "disabled"
+
+    status_code = 200 if healthy else 503
+    return {"status": "ready" if healthy else "degraded", "checks": checks}, status_code
 
 
 @login_manager.user_loader
@@ -186,12 +280,14 @@ def login():
                 )
                 flash(f"Welcome back, {user.username}!", "success")
                 next_page = request.args.get("next")
+                if not _is_safe_redirect_url(next_page):
+                    next_page = None
                 return redirect(next_page or url_for("dashboard"))
             else:
                 log_audit_event(
                     stage="AUTHENTICATION",
                     operation="USER_LOGIN_FAILED",
-                    user_id=1,
+                    user_id=0,
                     severity="WARNING",
                     status="FAILED",
                     exception_details=err or "Invalid credentials",
@@ -242,7 +338,7 @@ def register():
                 log_audit_event(
                     stage="AUTHENTICATION",
                     operation="USER_REGISTER_FAILED",
-                    user_id=1,
+                    user_id=0,
                     severity="WARNING",
                     status="FAILED",
                     exception_details=err or "Registration failed",
@@ -355,8 +451,25 @@ def ioc_detail_view(ioc_val: str | None = None):
     db = get_db()
     try:
         if request.method == "POST":
+            if getattr(current_user, "role", "USER").upper() != "ADMIN":
+                flash("Only administrators can modify global IOC reputation records.", "error")
+                log_audit_event(
+                    stage="AUTHORIZATION",
+                    operation="IOC_REPUTATION_UPDATE_DENIED",
+                    user_id=current_user.id,
+                    severity="WARNING",
+                    status="FAILED",
+                    metadata={"ioc_value": val},
+                    ip_address=request.remote_addr,
+                    db=db,
+                )
+                return redirect(url_for("ioc_detail_view", ioc_val=val))
             new_status = request.form.get("reputation_status", "UNKNOWN").upper()
-            new_score = int(request.form.get("reputation_score", "0"))
+            try:
+                new_score = int(request.form.get("reputation_score", "0"))
+            except ValueError:
+                new_score = 0
+            new_score = max(0, min(100, new_score))
             notes = request.form.get("notes", "").strip()
             ioc_type = request.form.get("ioc_type", "UNKNOWN")
             if new_status in ("UNKNOWN", "SUSPICIOUS", "MALICIOUS", "TRUSTED"):
@@ -512,6 +625,7 @@ def verify_scan(scan_id: int, scan_row=None):
 
 
 @app.route("/verify", methods=["GET", "POST"])
+@rate_limit(limit=20, window_sec=60)
 def public_verify():
     result = None
     scanned_file_name = None
@@ -574,6 +688,9 @@ def public_verify():
 @login_required
 @user_scan_required
 def view_original(scan_id: int, scan_row=None):
+    if scan_row["detected_type"] != "PDF":
+        flash("Inline preview is only supported for PDF documents.", "warning")
+        return redirect(url_for("scan_detail", scan_id=scan_id))
     path = scan_row["input_path"]
     return send_file(path, mimetype="application/pdf")
 
@@ -582,6 +699,9 @@ def view_original(scan_id: int, scan_row=None):
 @login_required
 @user_scan_required
 def view_sanitized(scan_id: int, scan_row=None):
+    if scan_row["detected_type"] != "PDF":
+        flash("Inline preview is only supported for PDF documents.", "warning")
+        return redirect(url_for("scan_detail", scan_id=scan_id))
     path = scan_row["output_path"]
     if not path or not os.path.isfile(path):
         flash("This document was quarantined and blocked; no sanitized preview is available.", "warning")
@@ -798,9 +918,17 @@ def export_csv():
     headers = rows[0].keys() if rows else []
 
     def generate():
-        yield ",".join(headers) + "\n"
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(headers)
+        yield buf.getvalue()
+        buf.seek(0)
+        buf.truncate(0)
         for r in rows:
-            yield ",".join(str(r[h]) if r[h] else "" for h in headers) + "\n"
+            writer.writerow([_csv_safe_cell(r[h]) for h in headers])
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
 
     return Response(
         generate(),
@@ -985,7 +1113,12 @@ def download_evaluation():
     ]
 
     def generate():
-        yield ",".join(headers) + "\n"
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(headers)
+        yield buf.getvalue()
+        buf.seek(0)
+        buf.truncate(0)
         for s in scans:
             det = det_map.get(s["id"], [])
 
@@ -1005,19 +1138,22 @@ def download_evaluation():
             decision = "TRUSTED" if risk_class == "LOW" else "BLOCKED"
 
             row = [
-                str(s["id"]),
-                s["original_filename"],
-                os.path.splitext(s["original_filename"])[1].upper(),
-                str(total),
-                str(residual),
-                str(removed),
-                str(effectiveness),
-                str(ioc),
-                str(R),
-                risk_class,
-                decision,
+                _csv_safe_cell(s["id"]),
+                _csv_safe_cell(s["original_filename"]),
+                _csv_safe_cell(os.path.splitext(s["original_filename"])[1].upper()),
+                _csv_safe_cell(total),
+                _csv_safe_cell(residual),
+                _csv_safe_cell(removed),
+                _csv_safe_cell(effectiveness),
+                _csv_safe_cell(ioc),
+                _csv_safe_cell(R),
+                _csv_safe_cell(risk_class),
+                _csv_safe_cell(decision),
             ]
-            yield ",".join(row) + "\n"
+            writer.writerow(row)
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
 
     return Response(
         generate(),

@@ -47,12 +47,7 @@ def get_db(db_path: Optional[str | Path] = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path, timeout=30.0)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
-    conn.execute("PRAGMA busy_timeout = 5000;")
-    try:
-        conn.execute("PRAGMA journal_mode = WAL;")
-        conn.execute("PRAGMA synchronous = NORMAL;")
-    except Exception:
-        pass
+    conn.execute("PRAGMA busy_timeout = 30000;")
     return conn
 
 
@@ -67,6 +62,14 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
 
     db = get_db(DB_PATH)
     try:
+        # Configure persistent WAL journal mode once during schema initialization
+        # rather than on every connection (reduces lock contention under concurrency).
+        try:
+            db.execute("PRAGMA journal_mode = WAL;")
+            db.execute("PRAGMA synchronous = NORMAL;")
+        except Exception as exc:
+            logger.warning("Failed to configure SQLite WAL mode on %s: %s", DB_PATH, exc)
+
         # ==================================================
         # TABLE: users
         # Stores user authentication details and metadata
@@ -88,21 +91,32 @@ def init_db(db_path: Optional[str | Path] = None) -> None:
         db.execute("CREATE INDEX IF NOT EXISTS idx_users_username ON users(username)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)")
 
-        # Create default system/admin user if table was empty so legacy databases transition cleanly
+        # Initial admin bootstrap is on standby by default (no hardcoded password).
+        # An administrator account is only created automatically when
+        # CDR_INITIAL_ADMIN_PASSWORD is explicitly provided in the environment.
         user_count = db.execute("SELECT COUNT(*) as cnt FROM users").fetchone()["cnt"]
-        if user_count == 0:
+        init_admin_password = os.environ.get("CDR_INITIAL_ADMIN_PASSWORD", "").strip()
+        if user_count == 0 and init_admin_password:
             from werkzeug.security import generate_password_hash
-            default_pwd = generate_password_hash("AdminPass123!", method="scrypt")
+            admin_username = os.environ.get("CDR_INITIAL_ADMIN_USERNAME", "default_admin").strip() or "default_admin"
+            admin_email = os.environ.get("CDR_INITIAL_ADMIN_EMAIL", "admin@cdr.local").strip() or "admin@cdr.local"
+            admin_pwd_hash = generate_password_hash(init_admin_password, method="scrypt")
             try:
                 db.execute(
                     """
-                    INSERT OR IGNORE INTO users (id, username, email, password_hash, account_status, role)
-                    VALUES (1, 'default_admin', 'admin@cdr.local', ?, 'ACTIVE', 'ADMIN')
+                    INSERT OR IGNORE INTO users (username, email, password_hash, account_status, role)
+                    VALUES (?, ?, ?, 'ACTIVE', 'ADMIN')
                     """,
-                    (default_pwd,),
+                    (admin_username, admin_email, admin_pwd_hash),
                 )
-            except (sqlite3.IntegrityError, sqlite3.OperationalError):
-                pass
+                logger.info("Bootstrapped initial ADMIN account username=%s from environment.", admin_username)
+            except (sqlite3.IntegrityError, sqlite3.OperationalError) as exc:
+                logger.warning("Initial admin bootstrap skipped: %s", exc)
+        elif user_count == 0:
+            logger.info(
+                "Initial admin bootstrap is on standby (CDR_INITIAL_ADMIN_PASSWORD not set). "
+                "No default admin account created."
+            )
 
         # ==================================================
         # TABLE: scans
@@ -619,7 +633,6 @@ def delete_user_scan(db, scan_id: int, user_id: int) -> Optional[dict[str, Any]]
     }
 
     try:
-        db.execute("BEGIN TRANSACTION")
         db.execute("DELETE FROM detections WHERE scan_id = ?", (scan_id,))
         db.execute("DELETE FROM scans WHERE id = ? AND user_id = ?", (scan_id, user_id))
         db.commit()
@@ -650,7 +663,6 @@ def clear_user_scan_history(db, user_id: int) -> list[dict[str, Any]]:
     ]
 
     try:
-        db.execute("BEGIN TRANSACTION")
         db.execute(
             """
             DELETE FROM detections

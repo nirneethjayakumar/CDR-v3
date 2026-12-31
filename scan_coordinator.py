@@ -223,7 +223,14 @@ class ScanCoordinator:
             record_stage_end(db, st_id, status="COMPLETED", duration_ms=dur_tv)
             db.commit()
             log_audit_event("TYPE_VALIDATION", "TYPE_VALIDATION_PASSED", scan_id=scan_id, user_id=user_id, execution_time_ms=dur_tv, status="SUCCESS", ip_address=ip_address, db=db)
-            
+
+            # Initialize hash before container integrity check so quarantine records never hit UnboundLocalError
+            sha256 = ""
+            try:
+                sha256 = compute_sha256(input_path)
+            except OSError:
+                pass
+
             # Stage 3.5: Container Integrity Guard (formerly in Stage 1)
             st_id = record_stage_start(db, scan_id, "CONTAINER_INTEGRITY")
             db.commit()

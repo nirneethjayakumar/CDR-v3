@@ -123,12 +123,17 @@ def test_flask_ioc_routes(tmp_path, monkeypatch):
     """Test Flask routes /ioc and /ioc/detail."""
     db_path = tmp_path / "test_app_ioc.db"
     init_db(db_path)
+    seed_db = get_db(db_path)
+    try:
+        from auth import create_user
+        user, _ = create_user(seed_db, "ioc_test_user", "ioc@test.local", "Password123!")
+    finally:
+        seed_db.close()
     monkeypatch.setattr("app.get_db", lambda: get_db(db_path))
 
     with app.test_client() as client:
-        # Sign in default user
         with client.session_transaction() as sess:
-            sess["_user_id"] = "1"
+            sess["_user_id"] = str(user.id)
 
         resp = client.get("/ioc")
         assert resp.status_code == 200

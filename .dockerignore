@@ -1,28 +1,56 @@
+# Bytecode & caches
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Version control & local environments
 .git/
 .gitignore
 .env
+.env.*
+!.env.example
 .venv/
 venv/
+test_env/
+node_modules/
 *.egg-info/
-.pytest_cache/
-.mypy_cache/
+
+# Runtime data, databases & secrets
 data/
 graphs/
 *.db
+*.db-shm
+*.db-wal
 *.sqlite3
+*.pem
+*.key
+!keys/cdr_public_key.pem
 *_private_key.pem
 keys/*_private_key.pem
-node_modules/
-tests/
 
-# Ignore benchmark suite while it is under active development
-# benchmark_runner.py (Un-ignored for benchmark docker build)
-plot_metrics.py
-benchmark_results.csv
-benchmark_plots/
-scratch/
+# Local test suites, corpora & evaluation artifacts
+tests/
+clean_doc_baseline_test/
 malware corpus/
 benign corpus/
+benchmark_plots/
+scratch/
+Content Disarm and Reconstruct/
+scripts/
+*.pdf
+*.csv
+*.zip
+*.md
+benchmark_runner.py
+benchmark_fidelity.py
+generate_disarmament_report.py
+generate_dubin_evaluation_figures.py
+run_isolated_malware_testbed.py
+plot_metrics.py
+clear_cache.py
+test_appended_data.py
+docker-compose*.yml
+Dockerfile

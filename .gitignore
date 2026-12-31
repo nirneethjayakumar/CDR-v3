@@ -5,14 +5,25 @@ __pycache__/
 
 # Pytest / Cache
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+test_env/
 
 # Databases
 *.db
+*.db-shm
+*.db-wal
 *.sqlite3
 
 # Environment & Private Keys
 .env
 .env.*
+!.env.example
+*.key
 *_private_key.pem
 keys/*_private_key.pem
 
@@ -21,25 +32,20 @@ keys/*_private_key.pem
 
 # User workspace uploads / sanitized output
 data/
+graphs/
 
-#Python Test files
+# Local test artifacts & corpora
 appended.pdf
 benchmark_results_benign.csv
 clean.pdf
 plot_metrics.py
-rate_limiter.py
 research_results.csv
 sanitized.pdf
-scratch_query.py
-scratch_query2.py
-scratch_query3.py
-scratch_query4.py
-scratch_query5.py
-scratch_query6.py
+scratch_query*.py
 test_appended_data.py
 test_payload_string.py
 test_payload_string.pdf
-test_env/*
-
+benchmark_plots/
 bechmark_plots/
-clean_doc_baseline_test
+clean_doc_baseline_test/
+CDRv4.tar

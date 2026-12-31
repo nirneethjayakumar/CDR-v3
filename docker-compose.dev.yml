@@ -1,0 +1,28 @@
+# Local development overrides.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+services:
+  rabbitmq:
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+
+  cdr-platform:
+    environment:
+      FLASK_DEBUG: "0"
+      SESSION_COOKIE_SECURE: "0"
+      REMEMBER_COOKIE_SECURE: "0"
+      USE_RABBITMQ_WORKERS: ${USE_RABBITMQ_WORKERS:-1}
+    volumes:
+      - ./data:/data
+
+  worker-pdf:
+    volumes:
+      - ./data:/data:rw
+
+  worker-ooxml:
+    volumes:
+      - ./data:/data:rw
+
+  result-consumer:
+    volumes:
+      - ./data:/data:rw

@@ -1,50 +1,104 @@
 services:
   rabbitmq:
-    image: rabbitmq:3.12-management-alpine
+    image: ${RABBITMQ_IMAGE:-rabbitmq:3.12.14-management-alpine}
     container_name: cdr-rabbitmq
-    ports:
-      - "5672:5672"
-      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
     volumes:
       - rmq_data:/var/lib/rabbitmq
+    networks:
+      - cdr_internal
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "check_port_connectivity"]
-      interval: 10s
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
       timeout: 5s
       retries: 5
+      start_period: 20s
 
   cdr-platform:
-    build: .
-    image: cdr-platform:latest
+    build:
+      context: .
+      args:
+        CDR_UID: ${CDR_UID:-1000}
+        CDR_GID: ${CDR_GID:-1000}
+    image: ${CDR_IMAGE:-cdr-platform}:${CDR_IMAGE_TAG:-1.0.0}
     container_name: cdr-platform
+    user: "${CDR_UID:-1000}:${CDR_GID:-1000}"
     ports:
-      - "5000:5000"
+      - "${CDR_BIND_ADDRESS:-127.0.0.1}:${PORT:-5000}:5000"
     environment:
-      - CDR_BASE_DIR=/data
-      - FLASK_DEBUG=0
-      - RABBITMQ_HOST=rabbitmq
-      # Optional: Supply private key for document signing (via env string or container file path)
-      # - CDR_PRIVATE_KEY_PEM=${CDR_PRIVATE_KEY_PEM}
-      # - CDR_PRIVATE_KEY_PATH=/data/keys/cdr_private_key.pem
+      CDR_BASE_DIR: /data
+      FLASK_DEBUG: "0"
+      SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-1}
+      REMEMBER_COOKIE_SECURE: ${REMEMBER_COOKIE_SECURE:-1}
+      USE_RABBITMQ_WORKERS: ${USE_RABBITMQ_WORKERS:-1}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-/}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+      GUNICORN_TIMEOUT: ${GUNICORN_TIMEOUT:-120}
+      # Optional document signing key (never hardcode in Compose)
+      CDR_PRIVATE_KEY_PATH: ${CDR_PRIVATE_KEY_PATH:-}
+      CDR_PUBLIC_KEY_PATH: ${CDR_PUBLIC_KEY_PATH:-}
     volumes:
-      - ./data:/data
+      - cdr_data:/data
+    tmpfs:
+      - /tmp:size=128M,mode=1777
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - cdr_internal
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1024M
     depends_on:
       rabbitmq:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/readyz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     restart: unless-stopped
 
   worker-pdf:
-    build: .
-    image: cdr-platform:latest
+    image: ${CDR_IMAGE:-cdr-platform}:${CDR_IMAGE_TAG:-1.0.0}
     container_name: cdr-worker-pdf
     command: python workers/worker_pdf.py
-    user: "10001:10001"
+    user: "${CDR_UID:-1000}:${CDR_GID:-1000}"
     environment:
-      - CDR_BASE_DIR=/data
-      - RABBITMQ_HOST=rabbitmq
+      CDR_BASE_DIR: /data
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-/}
+      WORKER_HEARTBEAT_FILE: /tmp/cdr_worker_pdf.heartbeat
     volumes:
-      - ./data:/data:rw
+      - cdr_data:/data:rw
+    tmpfs:
+      - /tmp:size=256M,mode=1777
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - cdr_internal
     deploy:
       resources:
         limits:
@@ -53,19 +107,38 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; p=os.environ.get('WORKER_HEARTBEAT_FILE','/tmp/cdr_worker_pdf.heartbeat'); sys.exit(0 if os.path.exists(p) and (time.time()-os.path.getmtime(p))<90 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
 
   worker-ooxml:
-    build: .
-    image: cdr-platform:latest
+    image: ${CDR_IMAGE:-cdr-platform}:${CDR_IMAGE_TAG:-1.0.0}
     container_name: cdr-worker-ooxml
     command: python workers/worker_ooxml.py
-    user: "10001:10001"
+    user: "${CDR_UID:-1000}:${CDR_GID:-1000}"
     environment:
-      - CDR_BASE_DIR=/data
-      - RABBITMQ_HOST=rabbitmq
+      CDR_BASE_DIR: /data
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-/}
+      WORKER_HEARTBEAT_FILE: /tmp/cdr_worker_ooxml.heartbeat
     volumes:
-      - ./data:/data:rw
+      - cdr_data:/data:rw
+    tmpfs:
+      - /tmp:size=256M,mode=1777
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - cdr_internal
     deploy:
       resources:
         limits:
@@ -74,8 +147,60 @@ services:
     depends_on:
       rabbitmq:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; p=os.environ.get('WORKER_HEARTBEAT_FILE','/tmp/cdr_worker_ooxml.heartbeat'); sys.exit(0 if os.path.exists(p) and (time.time()-os.path.getmtime(p))<90 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  result-consumer:
+    image: ${CDR_IMAGE:-cdr-platform}:${CDR_IMAGE_TAG:-1.0.0}
+    container_name: cdr-result-consumer
+    command: python workers/result_consumer.py
+    user: "${CDR_UID:-1000}:${CDR_GID:-1000}"
+    environment:
+      CDR_BASE_DIR: /data
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: ${RABBITMQ_USER:?RABBITMQ_USER must be set}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD must be set}
+      RABBITMQ_VHOST: ${RABBITMQ_VHOST:-/}
+      CDR_PRIVATE_KEY_PATH: ${CDR_PRIVATE_KEY_PATH:-}
+      CDR_PUBLIC_KEY_PATH: ${CDR_PUBLIC_KEY_PATH:-}
+      WORKER_HEARTBEAT_FILE: /tmp/cdr_result_consumer.heartbeat
+    volumes:
+      - cdr_data:/data:rw
+    tmpfs:
+      - /tmp:size=64M,mode=1777
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - cdr_internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time,sys; p=os.environ.get('WORKER_HEARTBEAT_FILE','/tmp/cdr_result_consumer.heartbeat'); sys.exit(0 if os.path.exists(p) and (time.time()-os.path.getmtime(p))<90 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
 
 volumes:
   cdr_data:
   rmq_data:
+
+networks:
+  cdr_internal:
+    driver: bridge

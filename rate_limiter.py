@@ -156,7 +156,7 @@ def rate_limit(
                 user_id = current_user.id
             else:
                 client_id = f"ip_{request.remote_addr or 'unknown'}"
-                user_id = 1
+                user_id = 0
 
             allowed, current_count, retry_after = storage.is_allowed(
                 route_name=route_key,

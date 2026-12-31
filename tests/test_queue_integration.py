@@ -114,11 +114,13 @@ def test_coordinator_process_completed_worker_result(tmp_path):
     test_db = tmp_path / "test_queue.db"
     init_db(test_db)
     db = get_db(test_db)
+    from auth import create_user
+    user, _ = create_user(db, "queue_user", "queue@test.local", "Password123!")
 
     coordinator = ScanCoordinator()
     scan_id = create_initial_scan(
         db=db,
-        user_id=1,
+        user_id=user.id,
         original_filename="async_doc.pdf",
         input_path=str(tmp_path / "async_doc.pdf"),
     )

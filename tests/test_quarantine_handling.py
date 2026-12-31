@@ -27,6 +27,12 @@ def temp_cdr_env():
     os.environ["CDR_BASE_DIR"] = temp_dir
     db_path = Path(temp_dir) / "db" / "cdr.db"
     init_db(db_path)
+    db = get_db(db_path)
+    try:
+        from auth import create_user
+        create_user(db, "quarantine_user", "quarantine@test.local", "Password123!")
+    finally:
+        db.close()
     yield temp_dir, db_path
     shutil.rmtree(temp_dir, ignore_errors=True)
 

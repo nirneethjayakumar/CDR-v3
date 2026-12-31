@@ -29,6 +29,12 @@ from structured_logger import log_audit_event
 def temp_db(tmp_path):
     db_path = tmp_path / "test_cdr.db"
     init_db(db_path)
+    db = get_db(db_path)
+    try:
+        from auth import create_user
+        create_user(db, "phase1_user", "phase1@test.local", "Password123!")
+    finally:
+        db.close()
     return db_path
 
 
